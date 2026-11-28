@@ -743,7 +743,7 @@
           '<div class="sd-vbox" id="rcFileBox" hidden><img id="rcPrev" alt="">' +
             '<button type="button" id="rcRemove" class="sd-vrm" aria-label="' + esc(T("sd.removebtn")) + '">×</button></div></div>' +
       '</div>' +
-      '<div class="sd-dfoot"><button class="sd-btn sd-btn-grey" id="rcCancel">' + esc(T("sd.cancel")) + '</button><button class="sd-btn" id="rcSave">' + esc(T("sd.confirm")) + '</button></div></div>';
+      '<div class="sd-dfoot sd-dfoot-note"><span class="sd-support-note"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.5"/></svg>' + esc(T("sd.depositsupport")) + '</span><button class="sd-btn sd-btn-grey" id="rcCancel">' + esc(T("sd.cancel")) + '</button><button class="sd-btn" id="rcSave">' + esc(T("sd.confirm")) + '</button></div></div>';
     document.body.appendChild(root);
     function close() { root.remove(); }
     $("rcX").onclick = close; $("rcCancel").onclick = close;
@@ -794,7 +794,7 @@
     var root = document.createElement("div"); root.className = "sd-modal";
     root.innerHTML = '<div class="sd-dialog" style="width:430px" role="dialog" aria-modal="true">' +
       '<div class="sd-dhead"><h3>' + esc(T("sd.withdrawtitle")) + '</h3><button type="button" class="sd-dclose" id="wdX" aria-label="Close">&times;</button></div>' +
-      '<div class="sd-dbody">' +
+      '<div class="sd-dbody sd-wdbody">' +
         '<p class="sd-msg" id="wdMsg" hidden></p>' +
         '<div class="sd-wdblock" id="wdBlock" hidden></div>' +
         '<div class="sd-wbalrow"><span>' + esc(T("sd.walletbalance")) + ' :</span> <b id="wdWallet">$' + walletMoney.toFixed(2) + '</b></div>' +
@@ -804,10 +804,10 @@
         '<div class="sd-field"><label>' + esc(T("sd.amount")) + ' <span class="sd-req">*</span></label><input id="wdAmt" type="number" min="1" step="0.01" placeholder="0.00"></div>' +
         '<div class="sd-field"><label>' + esc(T("sd.withdrawtype")) + '</label><select id="wdMethod" class="sd-select" style="width:100%"><option value="bank">' + esc(T("sd.bank")) + '</option><option value="usdt">' + esc(T("sd.usdt")) + '</option></select></div>' +
         '<div class="sd-field"><label>' + esc(T("sd.payoutacct")) + '</label><div class="sd-payout" id="wdAcct"><span class="sd-payout-load">' + esc(T("sd.loadingacct")) + '</span></div></div>' +
-        '<div class="sd-field"><label>' + esc(T("sd.message")) + ' <span class="sd-req">*</span></label><textarea id="wdNote" rows="4" placeholder="' + esc(T("sd.messageph")) + '"></textarea></div>' +
+        '<div class="sd-field"><label>' + esc(T("sd.message")) + ' <span class="sd-req">*</span></label><textarea id="wdNote" rows="3" placeholder="' + esc(T("sd.messageph")) + '"></textarea></div>' +
         '</div>' +
       '</div>' +
-      '<div class="sd-dfoot" style="padding-top:4px"><button type="button" class="sd-btn" id="wdSave" style="width:100%">' + esc(T("sd.send")) + '</button></div></div>';
+      '<div class="sd-dfoot sd-dfoot-note sd-wdfoot"><span class="sd-support-note"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.5"/></svg>' + esc(T("sd.withdrawsupport")) + '</span><button type="button" class="sd-btn" id="wdSave" style="width:100%">' + esc(T("sd.send")) + '</button></div></div>';
     document.body.appendChild(root);
     function close() { document.removeEventListener("keydown", onKey); root.remove(); }
     function onKey(e) { if (e.key === "Escape") close(); }
@@ -990,10 +990,57 @@
           '<td class="sd-num">' + money(o.total) + "</td>" +
           '<td class="sd-num profit">' + money(orderProfit(o)) + "</td>" +
           "<td>" + istDateTime(o.createdAt) + "</td>" +
-          '<td><span class="sd-ost st-' + esc(o.status) + '">' + esc(T("sd.st." + o.status)) + "</span></td>" +
+          '<td><div class="sd-ostcell"><span class="sd-ost st-' + esc(o.status) + '">' + esc(T("sd.st." + o.status)) + "</span>" +
+            (o.status === "pending" ? '<button type="button" class="sd-ostedit" data-ostatus="' + esc(o.id) + '" title="' + esc(T("sd.editstatus")) + '" aria-label="' + esc(T("sd.editstatus")) + '">' +
+              '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4"/></svg></button>' : "") + "</div></td>" +
         "</tr>";
       }).join("") + "</tbody></table></div>" + pagerHtml(orders.page, pages, from + 1, from + list.length, all.length);
   }
+  // Seller's "Edit order status": a PENDING order can be moved to Processing
+  // (later steps are done by the support team).
+  function openOrderStatus(o) {
+    var key = String(o.identifier || "").trim() || "#" + o.id;
+    var root = document.createElement("div");
+    root.className = "sd-modal";
+    root.innerHTML =
+      '<div class="sd-dialog" role="dialog" aria-modal="true" style="width:420px">' +
+        '<div class="sd-dhead"><h3>' + esc(T("sd.editstatus")) + '</h3><button type="button" class="sd-dclose" id="osX" aria-label="Close">&times;</button></div>' +
+        '<div class="sd-dbody">' +
+          '<p class="sd-msg" id="osMsg" hidden></p>' +
+          '<div class="sd-oskey"><span>' + esc(T("sd.th.orderkey")) + '</span><b>' + esc(key) + '</b></div>' +
+          '<div class="sd-field"><label for="osSel">' + esc(T("sd.status")) + '</label><select id="osSel" class="sd-select" style="width:100%">' +
+            '<option value="pending" selected>' + esc(T("sd.st.pending")) + '</option><option value="processing">' + esc(T("sd.st.processing")) + '</option></select></div>' +
+          '<p class="sd-oshint">' + esc(T("sd.statushint")) + '</p>' +
+        '</div>' +
+        '<div class="sd-dfoot"><button type="button" class="sd-btn sd-btn-grey" id="osCancel">' + esc(T("sd.cancel")) + '</button>' +
+          '<button type="button" class="sd-btn" id="osSave" disabled>' + esc(T("sd.savebtn")) + '</button></div>' +
+      '</div>';
+    document.body.appendChild(root);
+    function close() { document.removeEventListener("keydown", onKey); root.remove(); }
+    function onKey(e) { if (e.key === "Escape") close(); }
+    document.addEventListener("keydown", onKey);
+    $("osX").onclick = close; $("osCancel").onclick = close;
+    root.addEventListener("click", function (e) { if (e.target === root) close(); });
+    $("osSel").onchange = function () { $("osSave").disabled = this.value !== "processing"; };
+    $("osSave").onclick = function () {
+      var btn = this, msg = $("osMsg"); msg.hidden = true;
+      if (!session.token) { reloginSoon(); return; }
+      btn.disabled = true; btn.textContent = T("sd.saving");
+      chatPost({ action: "sellerOrderStatus", id: o.id, status: "processing" }).then(function (j) {
+        if (!j || !j.ok) {
+          if (j && (j.auth || j.frozen)) { close(); return reloginSoon(j); }
+          btn.disabled = false; btn.textContent = T("sd.savebtn");
+          msg.hidden = false; msg.textContent = (j && j.error) || "Couldn't update the order.";
+          return;
+        }
+        var upd = j.order || {};
+        (orders.list || []).forEach(function (x) { if (String(x.id) === String(o.id)) { x.status = upd.status || "processing"; if (upd.updatedAt) x.updatedAt = upd.updatedAt; } });
+        close(); paintOrderStats(); renderOrders(); ok(T("sd.statussaved"));
+      }, function () { btn.disabled = false; btn.textContent = T("sd.savebtn"); msg.hidden = false; msg.textContent = "Can't reach the server right now."; });
+    };
+    $("osSel").focus();
+  }
+
   // "Showing 11–20 of 34" + ‹ 1 2 3 › (with … for long ranges)
   function pagerHtml(page, pages, a, b, total, noTotal, extra) {
     // noTotal: product lists don't reveal how many products exist — page buttons only
@@ -1275,6 +1322,8 @@
     fetchOrders();
     document.addEventListener("i18n:change", function () { if (orders.list && !$("viewOrders").hidden) renderOrders(); });
     if ($("ordGrid")) $("ordGrid").addEventListener("click", function (e) {
+      var ed = e.target.closest("[data-ostatus]");
+      if (ed) { var o = (orders.list || []).filter(function (x) { return String(x.id) === ed.getAttribute("data-ostatus"); })[0]; if (o && o.status === "pending") openOrderStatus(o); return; }
       var b = e.target.closest("[data-page]"); if (!b || b.disabled) return;
       orders.page = Number(b.getAttribute("data-page")) || 1; renderOrders();
       var panel = $("ordGrid").closest(".sd-panel"); if (panel) panel.scrollIntoView({ behavior: "smooth", block: "start" });

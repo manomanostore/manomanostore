@@ -1174,6 +1174,9 @@ window.ADMIN = (function () {
       ? f("vCode", "Staff code", '<input value="'+esc(myStaffCode())+'" readonly><small class="adm-hint-sm">The seller is added under your code.</small>') : "";
     var pwField = f("vPw", (isNew ? "Password" : "Set new password") + ' <span class="opt">(' + (isNew ? "needed to sign in" : "leave blank to keep the current one") + ')</span>',
       '<input id="vPw" type="password" minlength="8" autocomplete="new-password" placeholder="At least 8 characters">');
+    var txField = f("vTx", (isNew ? "Transaction password" : "Set new transaction password") + ' <span class="opt">(' + (isNew ? "6 digits" : "6 digits · leave blank to keep") + ')</span>',
+      '<input id="vTx" class="adm-pin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="off" placeholder="e.g. 912934">'+
+      (isNew ? '' : '<small class="adm-hint-sm">'+(v.hasTxPassword ? "A transaction password is set." : '<span style="color:#b45309">No transaction password set yet.</span>')+'</small>'));
     // Shop created date as an IST calendar day (YYYY-MM-DD) for the date picker.
     var IST_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" });
     var todayIst = IST_DAY.format(new Date()), cd = v.createdAt ? new Date(v.createdAt) : null;
@@ -1199,7 +1202,7 @@ window.ADMIN = (function () {
         f("vRating", "Rating <span class=\"opt\">(0–5)</span>", '<input id="vRating" type="number" min="0" max="5" step="0.5" value="'+esc(v.rating == null ? '' : v.rating)+'" placeholder="0–5">') +
         f("vCreated", "Shop created date", '<input id="vCreated" type="date" max="'+todayIst+'" value="'+esc(createdDay)+'">'+
           '<small class="adm-hint-sm">Shown on the shop page as “Seller since”.</small>') +
-        pwField + extra +
+        pwField + txField + extra +
       '</div>',
       async function () {
         if (!$("vShop").value.trim()) return "Shop name is required.";
@@ -1216,6 +1219,11 @@ window.ADMIN = (function () {
           // email + mobile → a second hash so the seller can sign in with either
           if (email && AUTH.loginId(phone).length >= 6) payload.passwordHashPhone = await AUTH.hash("seller:" + AUTH.loginId(phone), pw);
         }
+        var tx = $("vTx").value.trim();
+        if (tx) {
+          if (!/^\d{6}$/.test(tx)) return "The transaction password must be exactly 6 digits, e.g. 912934.";
+          payload.txPasswordHash = await AUTH.hash("sellertx", tx);   // same hash the registration page makes
+        }
         if ($("vStaff")) payload.invite = $("vStaff").value;
         var day = $("vCreated").value;
         if (day && day > todayIst) return "The shop created date can't be in the future.";
@@ -1223,9 +1231,10 @@ window.ADMIN = (function () {
         var r = await api("saveVendor", payload);
         if (!r.ok) return r.error;
         catalogChanged();
-        toast(isNew ? "Seller added" : pw ? "Seller saved — new password set. They've been signed out and must use the new password." : "Seller saved"); route();
+        toast(isNew ? "Seller added" : pw ? "Seller saved — new password set. They've been signed out and must use the new password." : tx ? "Seller saved — new transaction password set" : "Seller saved"); route();
       });
     enhancePasswords(document.querySelector(".adm-modal"));
+    $("vTx").addEventListener("input", function () { var d = this.value.replace(/\D+/g, "").slice(0, 6); if (d !== this.value) this.value = d; });
   }
 
   /* -------------------------------- wallet -------------------------------- */
@@ -1315,15 +1324,16 @@ window.ADMIN = (function () {
         if (!b.disabled) { txPage = Number(b.dataset.opage) || 1; drawTx(); $("wlTxBox").scrollIntoView({ behavior: "smooth", block: "start" }); }
         return;
       }
+      var txOf = function (tid) { return allTxs.filter(function (t) { return String(t.id) === String(tid); })[0]; };
       if (b.dataset.approve) {
-        approveForm(b.dataset.approve, b.dataset.amt, b.dataset.cur, b.dataset.type);
+        approveForm(b.dataset.approve, b.dataset.amt, b.dataset.cur, b.dataset.type, txOf(b.dataset.approve));
       } else if (b.dataset.reject) {
         b.disabled = true;
         var r = await api("updateTx", { id: b.dataset.reject, status: "rejected" });
         if (!r.ok) { b.disabled = false; return toast(r.error, true); }
         toast("Rejected"); route();
       } else if (b.dataset.editamt) {
-        editTxForm(b.dataset.editamt, b.dataset.amt, b.dataset.cur, b.dataset.type, b.dataset.status);
+        editTxForm(b.dataset.editamt, b.dataset.amt, b.dataset.cur, b.dataset.type, b.dataset.status, txOf(b.dataset.editamt));
       } else if (b.dataset.guar) {
         guaranteeForm(b.dataset.guar, b.dataset.name, b.dataset.amt, b.dataset.vis);
       } else if (b.dataset.dep) {
@@ -1336,7 +1346,43 @@ window.ADMIN = (function () {
 
   // Edit a pending transaction's amount + currency (e.g. convert ₹ → $) WITHOUT
   // approving it. It stays pending; approve later to credit/debit the wallet.
-  function editTxForm(id, amt, cur, type, status) {
+  // "Withdraw to" card for a withdrawal: the payout account saved with the
+  // request (bank name • holder • account no • IFSC, or a USDT address). Older
+  // requests without one show the seller's current saved details instead.
+  // Values can be copied with one click (to pay the seller).
+  function payoutCard(tx) {
+    if (!tx || tx.type !== "withdraw") return "";
+    return '<div class="adm-payout ok adm-payout-tx" id="txAcct">'+payoutRows(tx.method, tx.account, false)+'</div>';
+  }
+  function payoutRows(method, account, live) {
+    var isBank = String(method) === "bank", parts = String(account || "").split(/\s*•\s*/).filter(Boolean);
+    var row = function (k, v) { return v ? '<div class="adm-payout-row"><span>'+esc(k)+'</span><b><button type="button" class="adm-copy" data-copy="'+esc(v)+'" title="Copy">'+esc(v)+'</button></b></div>' : ""; };
+    var head = '<div class="adm-payout-head">Withdraw to · '+(isBank ? "Bank" : "USDT")+(live ? ' <em>(seller\'s current saved details)</em>' : '')+'</div>';
+    if (!parts.length) return head + '<p class="adm-payout-none" data-need-live="1">No payout account was saved with this request.</p>';
+    if (isBank && parts.length === 4) return head + row("Bank name", parts[0]) + row("Account holder", parts[1]) + row("Account number", parts[2]) + row("IFSC", parts[3]);
+    if (!isBank) return head + row("USDT address", parts.join(" "));
+    return head + row("Account", String(account));
+  }
+  // Wire the copy buttons + fetch live details when the request has none.
+  function wirePayout(tx) {
+    var box = $("txAcct"); if (!box) return;
+    box.addEventListener("click", function (e) {
+      var c = e.target.closest("[data-copy]"); if (!c) return;
+      var v = c.dataset.copy, done = function () { toast("Copied: " + v); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(v).then(done, done); else done();
+    });
+    if (!box.querySelector("[data-need-live]") || tx.sellerId == null) return;
+    api("sellerBank", { sellerId: tx.sellerId }).then(function (r) {
+      if (!r || !r.ok || !$("txAcct")) return;
+      var bk = r.bank || {}, acc = tx.method === "bank"
+        ? [bk.bankName, bk.bankAccName, bk.bankAccNo, bk.ifsc].filter(function (x) { return String(x || "").trim(); }).join(" • ")
+        : String(bk.usdtAddress || bk.usdtLink || "");
+      if (acc) $("txAcct").innerHTML = payoutRows(tx.method, acc, true);
+      else $("txAcct").querySelector("[data-need-live]").textContent = "No payout account saved — the seller hasn't added " + (tx.method === "bank" ? "a bank account" : "a USDT address") + " yet.";
+    }).catch(function () {});
+  }
+
+  function editTxForm(id, amt, cur, type, status, tx) {
     var title = type === "withdraw" ? "Edit Withdrawal Transactions"
               : type === "deposit"  ? "Edit Deposit Transactions"
               : "Edit Transaction";
@@ -1349,6 +1395,7 @@ window.ADMIN = (function () {
     }).join('');
     modal(title,
       '<p class="adm-hint" style="margin:0 0 16px">Update the amount and currency (e.g. convert ₹ to $ at the current rate) and set the status. An <b>Approved</b> amount is what credits (deposit) or debits (withdraw) the wallet.</p>'+
+      payoutCard(tx)+
       '<div class="adm-form-cols">'+
         f("eAmt", "Amount", '<input id="eAmt" type="number" min="0.01" step="0.01" required value="'+esc(Number(amt).toFixed(2))+'">')+
         f("eCur", "Currency", '<select id="eCur">'+curOpts+'</select>')+
@@ -1361,18 +1408,20 @@ window.ADMIN = (function () {
         if (!r.ok) return r.error;
         toast("Transaction updated"); route();
       });
+    wirePayout(tx);
   }
 
   // Approving a transaction: the seller's amount is in ₹ (INR). The admin enters
   // the amount converted to USD at the current rate and the currency becomes $,
   // which is what the wallet is credited in.
-  function approveForm(id, amt, cur, type) {
+  function approveForm(id, amt, cur, type, tx) {
     var usd = C.CURRENCY_SYMBOL || "$";
     var curOpts = [['$', '$ (USD)'], ['₹', '₹ (INR)']].map(function (o) {
       return '<option value="'+o[0]+'"'+(o[0] === '$' ? ' selected' : '')+'>'+o[1]+'</option>';
     }).join('');
     modal("Approve — convert to USD",
       '<p class="adm-hint" style="background:#eef4ff;color:#1d4ed8;margin:0 0 16px">Seller requested <b>'+esc(cur || '₹')+esc(Number(amt).toFixed(2))+'</b>. Enter the amount converted to USD at the current rate — the wallet is '+(type === 'withdraw' ? 'debited' : 'credited')+' by this amount.</p>'+
+      payoutCard(tx)+
       '<div class="adm-form-cols">'+
         f("aAmt", "Amount in USD ($)", '<input id="aAmt" type="number" min="0.01" step="0.01" required value="'+esc(Number(amt).toFixed(2))+'">')+
         f("aCur", "Currency", '<select id="aCur">'+curOpts+'</select>')+
@@ -1384,6 +1433,7 @@ window.ADMIN = (function () {
         if (!r.ok) return r.error;
         toast("Approved"); route();
       });
+    wirePayout(tx);
   }
 
   // Staff/manager/admin records a deposit for a seller. It's created PENDING and

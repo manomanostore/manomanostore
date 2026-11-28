@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="images/logo-64.png" type="image/png">
 <link rel="apple-touch-icon" href="images/logo-192.png">
-<link rel="stylesheet" href="css/styles.css?v=20261129b">
+<link rel="stylesheet" href="css/styles.css?v=20261129c">
 </head>
 <body>
 <div id="site-header"></div>
@@ -38,6 +38,9 @@
             <li data-rule="num">One number (0–9)</li>
           </ul></div>
         <div class="field"><label for="sPw2">Repeat password <i>*</i></label><input id="sPw2" type="password" autocomplete="new-password" placeholder="Re-enter password" required><small id="pwMatch" class="pw-match"></small></div>
+        <div class="field full sell-sub"><h3>Transaction password</h3><p>A 6-digit PIN that protects your wallet transactions. Keep it secret.</p></div>
+        <div class="field"><label for="sTx">Transaction password <i>*</i></label><input id="sTx" class="pin-input" type="password" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" placeholder="6 digits, e.g. 912934" required><small id="txHint" class="pw-match">Exactly 6 digits (0–9).</small></div>
+        <div class="field"><label for="sTx2">Confirm transaction password <i>*</i></label><input id="sTx2" class="pin-input" type="password" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" placeholder="Re-enter the 6 digits" required><small id="txMatch" class="pw-match"></small></div>
       </div>
     </section>
 
@@ -57,7 +60,7 @@
         <div class="field"><label for="sCertBack">Certificates back <i>*</i></label><input id="sCertBack" type="file" accept="image/*,application/pdf,.pdf" required><small>Clear photo, scan or PDF — back side.</small></div>
         <div class="field full"><label for="sInvite">Invitation code <i>*</i></label><input id="sInvite" type="text" maxlength="40" placeholder="Enter your staff invitation code" required autocapitalize="characters" spellcheck="false"><small>Required — the code from the staff member who referred you.</small></div>
       </div>
-      <p class="sell-note">🔒 Your password is hashed on this device before it is ever sent or stored. We never ask for a transaction password.</p>
+      <p class="sell-note">🔒 Your password is hashed on this device before it is ever sent or stored. Your transaction password is hashed the same way.</p>
     </section>
 
     <div class="sell-actions">
@@ -69,7 +72,7 @@
 <div id="site-footer"></div>
 
 <script src="js/config.js"></script>
-<script src="js/i18n.js?v=20261129f"></script>
+<script src="js/i18n.js?v=20261129i"></script>
 <script src="js/visit.js?v=20261128zf"></script>
 <script src="data/catalog.js"></script>
 <script src="js/data.js?v=20261128w"></script>
@@ -87,7 +90,7 @@
     e.preventDefault();
     msg("");
     var name = $("sName").value.trim(), email = AUTH.normId($("sEmail").value), phone = $("sPhone").value.trim();
-    var pw = $("sPw").value, pw2 = $("sPw2").value;
+    var pw = $("sPw").value, pw2 = $("sPw2").value, tx = $("sTx").value, tx2 = $("sTx2").value;
     var shop = $("sShop").value.trim(), certType = $("sCertType").value, invite = $("sInvite").value.trim();
     var frontFile = $("sCertFront").files[0], backFile = $("sCertBack").files[0];
 
@@ -96,6 +99,8 @@
     if (!email && !AUTH.isMobile(phone)) return fail("Enter your email or a valid mobile number.");
     if (!pwStrong(pw)) return fail("Password must be at least 8 characters and include an uppercase letter, a lowercase letter and a number.");
     if (pw !== pw2) return fail("The passwords don't match.");
+    if (!/^\d{6}$/.test(tx)) return fail("The transaction password must be exactly 6 digits, e.g. 912934.");
+    if (tx !== tx2) return fail("The transaction passwords don't match.");
     if (!shop) return fail("Please enter your shop name.");
     if (!certType) return fail("Please choose a certificates type.");
     if (!frontFile) return fail("Please upload the front of your certificate.");
@@ -110,10 +115,11 @@
       var passwordHash = await AUTH.hash("seller:" + loginIdent, pw);
       // Email AND mobile given → also hash with the mobile so either can sign in.
       var passwordHashPhone = (email && AUTH.loginId(phone).length >= 6) ? await AUTH.hash("seller:" + AUTH.loginId(phone), pw) : "";
+      var txPasswordHash = await AUTH.hash("sellertx", tx);
       var certFront = await fileToData(frontFile), certBack = await fileToData(backFile);
       var r = await fetch(CONFIG.API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify({ action: "registerSeller", name: name, email: email, phone: phone,
-          passwordHash: passwordHash, passwordHashPhone: passwordHashPhone, shopName: shop, certType: certType,
+          passwordHash: passwordHash, passwordHashPhone: passwordHashPhone, txPasswordHash: txPasswordHash, shopName: shop, certType: certType,
           certFront: certFront, certBack: certBack, invite: invite }) });
       var j = await r.json();
       if (!j.ok) { btn.disabled = false; btn.textContent = "Register your shop"; return fail(j.error || "Couldn't submit your application."); }
@@ -149,6 +155,22 @@
     }
     pw.addEventListener("input", function () { paint(); paintMatch(); });
     pw2.addEventListener("input", paintMatch);
+  })();
+  // Transaction password: digits only (max 6), live "6 digits" + match checks.
+  (function () {
+    var tx = $("sTx"), tx2 = $("sTx2"), hint = $("txHint"), match = $("txMatch");
+    function digits(el) { var v = el.value.replace(/\D+/g, "").slice(0, 6); if (v !== el.value) el.value = v; }
+    function paint() {
+      var ok6 = /^\d{6}$/.test(tx.value);
+      hint.textContent = ok6 ? "✓ 6 digits" : "Exactly 6 digits (0–9)" + (tx.value ? " — " + tx.value.length + "/6" : ".");
+      hint.className = "pw-match" + (tx.value ? (ok6 ? " ok" : " no") : "");
+      if (!tx2.value) { match.textContent = ""; match.className = "pw-match"; return; }
+      var same = tx.value === tx2.value;
+      match.textContent = same ? "✓ Transaction passwords match" : "Transaction passwords don't match yet";
+      match.className = "pw-match " + (same ? "ok" : "no");
+    }
+    tx.addEventListener("input", function () { digits(tx); paint(); });
+    tx2.addEventListener("input", function () { digits(tx2); paint(); });
   })();
 
   // Downscale a chosen image to <=1200px and return a compact JPEG data URL,

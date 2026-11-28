@@ -490,6 +490,8 @@ a.adm-kpi:hover{transform:translateY(-2px);box-shadow:var(--shadow-lg)}
 .adm-soldout{color:#c62828}
 .adm-mini.adm-mini-warn{color:#b4121f;border-color:#f3c4c8}
 .adm-mini.adm-mini-warn:hover{background:#fde8ea}
+.adm-pin{letter-spacing:.35em;font-variant-numeric:tabular-nums}
+.adm-pin::placeholder{letter-spacing:normal}
 .adm-payout{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:#f8fafd;font-size:13.5px}
 .adm-payout-load{color:var(--muted)}
 .adm-payout.ok{background:#f3f8ff;border-color:#d6e4ff}
@@ -505,5 +507,11 @@ a.adm-kpi:hover{transform:translateY(-2px);box-shadow:var(--shadow-lg)}
 .adm-payout-acts{grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px}
 .adm-payout-err{grid-column:1/-1;color:#b4121f;font-weight:600;font-size:12.5px}
 .adm-payout-err[hidden]{display:none}
+.adm-payout-tx{margin:0 0 16px}
+.adm-payout-head{font-weight:800;font-size:12.5px;text-transform:uppercase;letter-spacing:.04em;color:#1d4ed8;margin-bottom:6px}
+.adm-payout-head em{font-style:normal;font-weight:600;text-transform:none;letter-spacing:0;color:var(--muted)}
+.adm-payout-none{margin:0;color:#8a5a00;font-weight:600}
+.adm-copy{border:0;background:none;padding:0;font:inherit;color:inherit;cursor:copy;text-align:right;overflow-wrap:anywhere}
+.adm-copy:hover{color:#2f6df6;text-decoration:underline dotted}
 .adm-modal-foot .btn-primary:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
 @media(max-width:560px){.adm-payout.edit{grid-template-columns:1fr}}

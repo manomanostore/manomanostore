@@ -64,8 +64,8 @@ var ORDER_STATUSES = ["pending", "processing", "shipped", "delivered", "cancelle
 var SHEETS = {
   users:      { name: "Users",      headers: ["id","username","name","passwordHash","role","status","createdAt","updatedAt","lastLoginAt","tokenHash","tokenExpires","staff_code"],
                 textCols: ["username","passwordHash","tokenHash","staff_code"] },
-  sellers:    { name: "Sellers",    headers: ["id","name","email","phone","status","shopName","shop_status","staff_code","certType","certFront","certBack","shopImageURL","invite","rating","passwordHash","createdAt","updatedAt","tokenHash","tokenExpires","passwordHashPhone","frozen","frozenAt"],
-                textCols: ["phone","email","passwordHash","staff_code","tokenHash","passwordHashPhone"] },
+  sellers:    { name: "Sellers",    headers: ["id","name","email","phone","status","shopName","shop_status","staff_code","certType","certFront","certBack","shopImageURL","invite","rating","passwordHash","createdAt","updatedAt","tokenHash","tokenExpires","passwordHashPhone","frozen","frozenAt","txPasswordHash"],
+                textCols: ["phone","email","passwordHash","staff_code","tokenHash","passwordHashPhone","txPasswordHash"] },
   orders:     { name: "Orders",     headers: ["id","userId","identifier","itemsJson","total","status","createdAt",
                                               "seller_id","customer_name","customer_phone","address","note","created_by","updatedAt"],
                 textCols: ["identifier","customer_phone"] },
@@ -141,6 +141,7 @@ function doPost(e) {
       case "sellerWithdraw": return json(withLock(function () { return sellerWithdraw(body); }));
       case "sellerChat":     return json(sellerChat(body));
       case "sellerOrders":   return json(sellerOrders(body));
+      case "sellerOrderStatus": return json(withLock(function () { return sellerOrderStatus(body); }));
       case "sellerChatSend": return json(sellerChatSend(body));
       case "sellerChatImage":return json(sellerChatImage(body));
       case "saveCart":      return json(withLock(function () { return saveCart(body); }));
@@ -413,6 +414,7 @@ function registerSeller(b) {
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: "Enter a valid email address." };
   if (!email && loginId(phone).length < 6) return { ok: false, error: "Enter your email or a valid mobile number." };
   if (!b.passwordHash) return { ok: false, error: "A password is required." };
+  if (!validTxHash(b.txPasswordHash)) return { ok: false, error: "A 6-digit transaction password is required." };
 
   var invite = String(b.invite || "").trim();
   if (!invite) return { ok: false, error: "An invitation code is required." };
@@ -436,10 +438,17 @@ function registerSeller(b) {
   // Registered with BOTH email and mobile → also keep the mobile-salted hash so
   // they can sign in with either.
   if (email && pid.length >= 6 && b.passwordHashPhone) rec.passwordHashPhone = String(b.passwordHashPhone);
-  ensureColumns("sellers", ["passwordHashPhone"]);
+  rec.txPasswordHash = txPasswordStore(id, b.txPasswordHash);
+  ensureColumns("sellers", ["passwordHashPhone", "txPasswordHash"]);
   appendNamed("sellers", rec);
   return { ok: true, message: "Thanks! Your shop application has been submitted and is pending review." };
 }
+
+// Transaction password: a 6-digit PIN. The browser sends only its hash
+// (AUTH.hash("sellertx", pin)); it's stored re-hashed with the seller's id, so
+// the same PIN gives a different value for every seller. Never sent back out.
+function validTxHash(h) { return /^[0-9a-f]{64}$/.test(String(h || "")); }
+function txPasswordStore(sellerId, clientHash) { return sha256(String(clientHash) + "|sellertx|" + sellerId); }
 
 // Seller sign-in against the SAME Sellers sheet used at registration. They can
 // only sign in once a staff member flips status to 1 (verified).
@@ -1135,8 +1144,9 @@ function ensureWalletVisitorColumn() {
 function adminSellerList(meData) {
   return walletScope(meData).sellers.map(function (v) {
     var out = {};
-    Object.keys(v).forEach(function (k) { if (k !== "passwordHash" && k !== "passwordHashPhone" && k !== "tokenHash" && k !== "tokenExpires") out[k] = v[k]; });
+    Object.keys(v).forEach(function (k) { if (k !== "passwordHash" && k !== "passwordHashPhone" && k !== "tokenHash" && k !== "tokenExpires" && k !== "txPasswordHash") out[k] = v[k]; });
     out.hasPassword = !!String(v.passwordHash || "");
+    out.hasTxPassword = !!String(v.txPasswordHash || "");
     return out;
   });
 }
@@ -1223,9 +1233,15 @@ function adminSaveVendor(p, meData) {
       if (rec.phone !== undefined && loginId(rec.phone) !== loginId(cur.phone)) rec.passwordHashPhone = "";   // re-linked on their next email sign-in
     }
   }
+  if (p.txPasswordHash !== undefined && p.txPasswordHash !== "" && !validTxHash(p.txPasswordHash))
+    return { ok: false, error: "The transaction password must be exactly 6 digits." };
   ensureColumns("sellers", SHEETS.sellers.headers);
   var res = saveRecord("sellers", rec, validateVendor);
   if (!res.ok) return res;
+  if (validTxHash(p.txPasswordHash)) {   // needs the row id, so written after the save
+    var tsh = sheet("sellers"), trow = findRowById(tsh, res.record.id), tcol = sheetHeaders("sellers").indexOf("txPasswordHash") + 1;
+    if (trow && tcol) tsh.getRange(trow, tcol).setNumberFormat("@").setValue(txPasswordStore(res.record.id, p.txPasswordHash));
+  }
   if (created) {   // saveRecord never changes createdAt, so write it here
     var sh = sheet("sellers"), row = findRowById(sh, res.record.id), col = sheetHeaders("sellers").indexOf("createdAt") + 1;
     if (row && col) sh.getRange(row, col).setNumberFormat("@").setValue(created);
@@ -1380,6 +1396,23 @@ function sellerOrders(b) {
     var list = readRows("orders").filter(function (o) { return o.id !== "" && String(o.seller_id) === String(me.id); })
       .map(function (o) { var r = orderRec(o); delete r.userId; delete r.createdBy; return r; }).reverse();
     return { ok: true, orders: list };
+  } catch (err) { return authErr(err); }
+}
+
+// A seller moves one of their OWN orders from Pending to Processing. Every
+// other step (On the way, Delivered — which credits the wallet — Cancelled) is
+// done by staff/admin.
+function sellerOrderStatus(b) {
+  try {
+    var me = requireSeller(b.token);
+    if (b.status !== "processing") return { ok: false, error: "You can only move an order to Processing." };
+    var row = readRows("orders").filter(function (o) { return o.id !== "" && String(o.id) === String(b.id) && String(o.seller_id) === String(me.id); })[0];
+    if (!row) return { ok: false, error: "Order not found." };
+    if (orderStatus(row.status) !== "pending") return { ok: false, error: "Only a pending order can be moved to Processing." };
+    var res = saveRecord("orders", { id: row.id, status: "processing" }, function () { return ""; });
+    if (!res.ok) return res;
+    var r = orderRec(res.record); delete r.userId; delete r.createdBy;
+    return { ok: true, order: r };
   } catch (err) { return authErr(err); }
 }
 
