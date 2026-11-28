@@ -192,6 +192,7 @@
   .sd-stars{display:flex;gap:2px}
   .sd-star{width:18px;height:18px}
   .sd-rnum{font-weight:800;font-size:14px;margin-left:2px}
+  .sd-visits svg{width:18px;height:18px;fill:none;stroke:var(--blue,#2f6df6);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
   .sd-badge{color:#fff;font-weight:700;font-size:13px;padding:9px 15px;border-radius:10px;display:inline-flex;align-items:center;gap:7px}
   .sd-badge svg{width:15px;height:15px;stroke:#fff;stroke-width:2.2;fill:none}
   .sd-badge-no{background:var(--no)}
@@ -390,6 +391,16 @@
   .sd-seltotals>div b{font-size:16px;color:var(--ink);font-weight:800}
   .sd-selwarn{margin:0;padding:10px 16px;background:#fff7e6;color:#8a5a00;font-size:13px;font-weight:600;border-top:1px solid #f6dfae}
   .sd-selwarn[hidden]{display:none}
+  .sd-payout{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:#f8fafd;font-size:13px}
+  .sd-payout-load{color:var(--muted)}
+  .sd-payout.ok{background:#f3f8ff;border-color:#d6e4ff}
+  .sd-payout-row{display:flex;justify-content:space-between;gap:12px;padding:3px 0}
+  .sd-payout-row span{color:var(--muted)}
+  .sd-payout-row b{font-weight:700;text-align:right;word-break:break-all}
+  .sd-payout-edit{margin-top:6px;border:0;background:none;padding:0;color:var(--blue,#2f6df6);font-weight:700;font-size:12.5px;cursor:pointer}
+  .sd-payout.missing{background:#fff7e6;border-color:#f6dfae;color:#8a5a00}
+  .sd-payout.missing p{margin:0 0 10px;font-weight:600;line-height:1.45}
+  .sd-payout.missing .sd-btn{width:100%}
   .sd-btn:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
   .sd-txsub{display:block;color:var(--muted);font-size:12px;max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   /* Photo upload box (recharge voucher) */
@@ -647,6 +658,11 @@
           <p class="sd-sub" data-i18n="sd.overview">Here's what's happening with your shop today.</p>
         </div>
         <div class="sd-verify-row">
+          <div class="sd-rate sd-visits" title="Total visits to your shop">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+            <span class="sd-rlbl" data-i18n="sd.visitors">Shop visitors</span>
+            <span class="sd-rnum" id="sdVisitors">0</span>
+          </div>
           <div class="sd-rate">
             <span class="sd-rlbl" data-i18n="sd.rating">Rating</span>
             <span class="sd-stars" id="sdStars"></span>
@@ -783,7 +799,6 @@
             <div><span data-i18n="sd.subtotal">Subtotal</span><b id="stSub">$0.00</b></div>
             <div><span data-i18n="sd.totalprofit">Total profit</span><b id="stProfit" class="sd-green">$0.00</b></div>
             <div class="sd-seltotal"><span data-i18n="sd.total">Total</span><b id="stTotal">$0.00</b></div>
-            <div><span data-i18n="sd.walletbalance">Your wallet balance</span><b id="stWallet">—</b></div>
           </div>
           <p class="sd-selwarn" id="stWarn" hidden></p>
           <div class="sd-selbtns">
@@ -897,12 +912,12 @@
 <div class="sd-toast" id="sdToast"></div>
 
 <script src="js/config.js?v=20261127zi"></script>
-<script src="js/i18n.js?v=20261129d"></script>
+<script src="js/i18n.js?v=20261129f"></script>
 <script src="js/visit.js?v=20261128zf"></script>
 <script src="js/ui.js?v=20261129c"></script>
 <script src="js/auth.js?v=20261127zi"></script>
 <script src="js/login.js?v=20261129a"></script>
 <script src="js/chat.js?v=20261128v"></script>
-<script src="js/seller-dashboard.js?v=20261129e"></script>
+<script src="js/seller-dashboard.js?v=20261129i"></script>
 </body>
 </html>

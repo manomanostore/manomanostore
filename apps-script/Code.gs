@@ -75,7 +75,7 @@ var SHEETS = {
                 textCols: ["cartId","productId"] },
   banners:    { name: "Banners",    headers: ["id","image_url","order","status"] },
   sellerproducts: { name: "SellerProducts", headers: ["id","seller_id","product_id","name","price","profit","qty","status","createdAt","updatedAt"] },
-  wallet:       { name: "Wallet",       headers: ["id","seller_id","guarantee","updatedAt"] },
+  wallet:       { name: "Wallet",       headers: ["id","seller_id","guarantee","total_visitor","updatedAt"] },
   transactions: { name: "Transactions", headers: ["id","seller_id","type","method","amount","currency","account","voucher","status","note","createdAt","updatedAt"] },
   messages:     { name: "Messages",     headers: ["id","seller_id","sender","admin_id","admin_name","text","images_json","status","createdAt","deliveredAt","seenAt"] },
   bank_accounts: { name: "bank_accounts", headers: ["id","seller_id","cash_on","bank_on","bank_name","bank_acc_name","bank_acc_no","ifsc","usdt_on","usdt_link","usdt_address","createdAt","updatedAt"],
@@ -97,7 +97,7 @@ var PERMS = {
   deleteCategory: ["superadmin", "manager"], saveVendor: ADMIN_ROLES,
   deleteVendor: ["superadmin", "manager"], importCatalog: ["superadmin", "manager"],
   saveBanner: ["superadmin", "manager"], deleteBanner: ["superadmin", "manager"],
-  listWallet: ADMIN_ROLES, walletFeed: ADMIN_ROLES, addTx: ADMIN_ROLES, updateTx: ["superadmin", "manager"], setGuarantee: ADMIN_ROLES,
+  listWallet: ADMIN_ROLES, walletFeed: ADMIN_ROLES, addTx: ADMIN_ROLES, updateTx: ["superadmin", "manager"], setGuarantee: ADMIN_ROLES, sellerBank: ADMIN_ROLES, saveSellerBank: ADMIN_ROLES,
   listAdmins: ["superadmin"], saveAdmin: ["superadmin"], deleteAdmin: ["superadmin"],
   chatList: ADMIN_ROLES, chatThread: ADMIN_ROLES, chatSend: ADMIN_ROLES, chatDelete: ["superadmin"], chatClear: ["superadmin"], chatImage: ADMIN_ROLES,
   sellerShop: ADMIN_ROLES, placeOrder: ADMIN_ROLES, editOrder: ADMIN_ROLES, deleteOrder: ADMIN_ROLES,
@@ -684,13 +684,10 @@ function sellerDeliveredQty(sellerId) {
   return map;
 }
 
-// Buy catalog products into the seller's shop, paid from their wallet.
-// Items: [{ productId, qty }]. The cost (price × qty) is deducted from the
-// seller's wallet money as an approved "purchase" transaction, so it shows in
-// their transaction history. A product already in the shop gets the new units
-// ADDED to its quantity (and only those units are charged). Allowed even when
-// the wallet doesn't cover the total: the wallet then goes below zero (shown as
-// a negative balance) until the seller recharges or delivered orders pay it back.
+// Add catalog products to the seller's shop. Items: [{ productId, qty }].
+// Adding products does NOT touch the wallet — no charge and no transaction; the
+// wallet money stays the same. A product already in the shop gets the new units
+// ADDED to its quantity.
 function sellerAddProducts(b) {
   try {
     var me = requireSeller(b.token);
@@ -704,8 +701,6 @@ function sellerAddProducts(b) {
     var buy = pids.filter(function (pid) { return cat[pid]; });
     if (!buy.length) return { ok: false, error: "Those products are no longer available." };
 
-    var cost = round2(buy.reduce(function (n, pid) { return n + (Number(cat[pid].price) || 0) * want[pid]; }, 0));
-    var wallet = sellerBalances(me.id).walletMoney;
 
     var mineRows = readRows("sellerproducts").filter(function (r) { return String(r.seller_id) === String(me.id); });
     var byPid = {}; mineRows.forEach(function (r) { byPid[String(r.product_id)] = r; });
@@ -726,13 +721,7 @@ function sellerAddProducts(b) {
       }
     });
 
-    // Record the payment (approved straight away: it's paid from the wallet).
-    var note = buy.map(function (pid) { return cat[pid].name + " ×" + want[pid]; }).join(", ");
-    appendNamed("transactions", { id: nextId(sheet("transactions")), seller_id: me.id, type: "purchase", method: "wallet",
-      amount: cost, currency: "$", account: "", voucher: "", status: "approved",
-      note: note.length > 300 ? note.slice(0, 297) + "…" : note, createdAt: now, updatedAt: now });
-
-    return { ok: true, added: added, updated: updated, charged: cost, walletMoney: round2(wallet - cost) };
+    return { ok: true, added: added, updated: updated, charged: 0 };
   } catch (err) {
     return authErr(err);
   }
@@ -753,8 +742,9 @@ function sellerRemoveProduct(b) {
 /* ------------------------------ Wallet / money --------------------------- */
 // Balances are AUTO-COMPUTED from the Transactions + SellerProducts + Wallet +
 // Orders sheets, so nothing drifts:
-//   walletMoney    = Σ approved deposits − Σ approved withdrawals − Σ product
-//                    purchases + Σ delivered orders' (amount + profit)
+//   walletMoney    = Σ approved deposits − Σ approved withdrawals
+//                    + Σ delivered orders' (amount + profit)
+//                    (adding products is free; old "purchase" rows are ignored)
 //   pendingBalance = Σ (price × available qty) of the products the seller
 //                    stocks (available = bought − delivered)
 //   guaranteeMoney = staff-set base (Wallet sheet) + approved guarantee recharges
@@ -766,24 +756,25 @@ function istNow() { return Utilities.formatDate(new Date(), "Asia/Kolkata", "yyy
 function round2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
 
 function sellerBalances(sellerId) {
-  var deposits = 0, withdraws = 0, guaranteeAdds = 0, purchases = 0;
+  var deposits = 0, withdraws = 0, guaranteeAdds = 0;
   readRows("transactions").forEach(function (t) {
     if (String(t.seller_id) !== String(sellerId) || String(t.status) !== "approved") return;
     var amt = Number(t.amount) || 0, ty = String(t.type);
     if (ty === "deposit") deposits += amt;
     else if (ty === "withdraw") withdraws += amt;
     else if (ty === "guarantee") guaranteeAdds += amt;
-    else if (ty === "purchase") purchases += amt;    // products bought into the shop
   });
   var w = readRows("wallet").filter(function (r) { return String(r.seller_id) === String(sellerId); })[0];
   var guaranteeBase = w ? Number(w.guarantee) || 0 : 0;
+  var totalVisitors = w ? Math.max(0, Math.floor(Number(w.total_visitor) || 0)) : 0;   // set by staff in "Set guarantee"
   // Delivered orders: their amount moves out of the pending balance and into the
   // wallet together with the seller's profit on them.
   var dv = sellerDelivered(sellerId), deliveredEarnings = dv.earnings, deliveredProfit = dv.profit;
   return {
-    walletMoney: round2(deposits - withdraws - purchases + deliveredEarnings + deliveredProfit),
+    walletMoney: round2(deposits - withdraws + deliveredEarnings + deliveredProfit),
     pendingBalance: round2(sellerProductsValue(sellerId)),   // value of the units still in stock
     guaranteeMoney: round2(guaranteeBase + guaranteeAdds),
+    totalVisitors: totalVisitors,
     totalProfit: round2(deliveredProfit),
     totalEarnings: round2(deposits - withdraws + deliveredEarnings),
     productCount: readRows("sellerproducts").filter(function (r) { return r.id !== "" && String(r.seller_id) === String(sellerId); }).length
@@ -850,7 +841,7 @@ function authErr(err) {
 function sellerWallet(b) {
   try {
     var me = requireSeller(b.token);
-    var txs = readRows("transactions").filter(function (r) { return r.id !== "" && String(r.seller_id) === String(me.id); }).map(txPublic).reverse();
+    var txs = readRows("transactions").filter(function (r) { return r.id !== "" && String(r.seller_id) === String(me.id) && String(r.type) !== "purchase"; }).map(txPublic).reverse();
     txs = txs.concat(deliveredTxs(me.id)).sort(byDateDesc);   // + money added by delivered orders
     var prof = publicSeller(me, ""); delete prof.token;   // current shop details (rating, verified…) for the panel
     return { ok: true, balances: sellerBalances(me.id), depositAddress: USDT_ADDRESS, transactions: txs, seller: prof };
@@ -887,10 +878,30 @@ function sellerBankGet(b) {
 function sellerBankSave(b) {
   try {
     var me = requireSeller(b.token);
+    return bankUpsert(me.id, b);
+  } catch (err) { return authErr(err); }
+}
+// Staff/admin: read or save a seller's payout details (e.g. to add the bank
+// account before a withdrawal). Staff only for their own sellers.
+function adminSellerBank(p, meData) {
+  var sid = p.sellerId, deny = ownsSellerCheck(sid, meData);
+  if (deny) return deny;
+  if (!readRows("sellers").some(function (r) { return String(r.id) === String(sid); })) return { ok: false, error: "Seller not found." };
+  ensureColumns("bank_accounts", SHEETS.bank_accounts.headers);
+  var row = readRows("bank_accounts").filter(function (r) { return String(r.seller_id) === String(sid); })[0];
+  return { ok: true, bank: sellerBankPublic(row) };
+}
+function adminSaveSellerBank(p, meData) {
+  var sid = p.sellerId, deny = ownsSellerCheck(sid, meData);
+  if (deny) return deny;
+  if (!readRows("sellers").some(function (r) { return String(r.id) === String(sid); })) return { ok: false, error: "Seller not found." };
+  return bankUpsert(sid, p);
+}
+function bankUpsert(sellerId, b) {
     ensureColumns("bank_accounts", SHEETS.bank_accounts.headers);
     var flag = function (v) { return truthyFlag(v) ? 1 : 0; };
     var patch = {
-      seller_id: me.id,
+      seller_id: sellerId,
       cash_on: flag(b.cashOn), bank_on: flag(b.bankOn),
       bank_name: String(b.bankName || "").trim().slice(0, 120),
       bank_acc_name: String(b.bankAccName || "").trim().slice(0, 120),
@@ -899,7 +910,7 @@ function sellerBankSave(b) {
       usdt_on: flag(b.usdtOn), usdt_link: String(b.usdtLink || "").trim().slice(0, 300),
       usdt_address: String(b.usdtAddress || "").trim().slice(0, 200)
     };
-    var cur = readRows("bank_accounts").filter(function (r) { return String(r.seller_id) === String(me.id); })[0];
+    var cur = readRows("bank_accounts").filter(function (r) { return String(r.seller_id) === String(sellerId); })[0];
     if (cur && cur.id !== "" && cur.id != null) {
       patch.id = cur.id;
       var res = saveRecord("bank_accounts", patch, function () { return ""; });
@@ -910,7 +921,6 @@ function sellerBankSave(b) {
       appendNamed("bank_accounts", patch);
     }
     return { ok: true, bank: sellerBankPublic(patch) };
-  } catch (err) { return authErr(err); }
 }
 
 // Offline wallet (or guarantee) recharge: creates a PENDING transaction with a
@@ -950,19 +960,24 @@ function sellerWithdraw(b) {
     var method = (b.method === "bank" ? "bank" : "usdt");
     // Payout account: use what was sent, else fall back to the seller's saved
     // payment details (Payment Settings → bank_accounts) so staff know where to pay.
-    var account = String(b.account || "").trim().slice(0, 200);
-    if (!account) {
-      var bank = readRows("bank_accounts").filter(function (r) { return String(r.seller_id) === String(me.id); })[0];
-      if (bank) {
-        if (method === "bank") account = [bank.bank_name, bank.bank_acc_name, bank.bank_acc_no, bank.ifsc].filter(function (x) { return String(x == null ? "" : x).trim(); }).join(" • ").slice(0, 200);
-        else account = String(bank.usdt_address || bank.usdt_link || "").slice(0, 200);
-      }
-    }
+    var account = String(b.account || "").trim().slice(0, 200) || sellerPayoutAccount(me.id, method);
+    if (!account) return { ok: false, error: method === "bank"
+      ? "No bank account added yet. Add your bank account before sending a withdrawal request."
+      : "No USDT address added yet. Add your USDT address before sending a withdrawal request." };
     var now = new Date().toISOString(), sh = sheet("transactions");
     appendNamed("transactions", { id: nextId(sh), seller_id: me.id, type: "withdraw", method: method,
       amount: round2(amount), currency: CURRENCY_SYMBOL, account: account, voucher: "", status: "pending", note: String(b.note || "").slice(0, 300), createdAt: now, updatedAt: now });
     return { ok: true, message: "Your withdrawal request has been submitted." };
   } catch (err) { return authErr(err); }
+}
+
+// The seller's saved payout details (Payment Settings → bank_accounts) as one
+// line for a withdrawal: bank name • holder • account no • IFSC, or the USDT address.
+function sellerPayoutAccount(sellerId, method) {
+  var bank = readRows("bank_accounts").filter(function (r) { return String(r.seller_id) === String(sellerId); })[0];
+  if (!bank) return "";
+  if (method === "bank") return [bank.bank_name, bank.bank_acc_name, bank.bank_acc_no, bank.ifsc].filter(function (x) { return String(x == null ? "" : x).trim(); }).join(" • ").slice(0, 200);
+  return String(bank.usdt_address || bank.usdt_link || "").slice(0, 200);
 }
 
 /* Admin: review transactions + set a seller's guarantee money.
@@ -982,11 +997,11 @@ function walletScope(meData) {
 }
 function adminWallet(meData) {
   var sc = walletScope(meData);
-  var txs = readRows("transactions").filter(function (r) { return r.id !== "" && sc.allowed[String(r.seller_id)]; }).map(function (r) {
+  var txs = readRows("transactions").filter(function (r) { return r.id !== "" && sc.allowed[String(r.seller_id)] && String(r.type) !== "purchase"; }).map(function (r) {
     var pub = txPublic(r); pub.sellerId = Number(r.seller_id) || r.seller_id; pub.sellerName = sc.nameOf[String(r.seller_id)] || ("#" + r.seller_id); return pub;
   }).reverse().concat(deliveredTxs(null, sc.nameOf)).sort(byDateDesc);
   var rows = sc.sellers.map(function (s) { var bal = sellerBalances(s.id);
-    return { id: s.id, shopName: s.shopName, name: s.name, email: s.email, guaranteeMoney: bal.guaranteeMoney, walletMoney: bal.walletMoney, pendingBalance: bal.pendingBalance }; });
+    return { id: s.id, shopName: s.shopName, name: s.name, email: s.email, guaranteeMoney: bal.guaranteeMoney, walletMoney: bal.walletMoney, pendingBalance: bal.pendingBalance, totalVisitors: bal.totalVisitors }; });
   return { transactions: txs, sellers: rows, depositAddress: USDT_ADDRESS };
 }
 
@@ -1017,7 +1032,8 @@ function adminUpdateTx(p) {
   if (["approved", "rejected", "pending"].indexOf(p.status) < 0) return { ok: false, error: "Invalid status." };
   var row = readRows("transactions").filter(function (r) { return String(r.id) === String(p.id); })[0];
   if (!row) return { ok: false, error: "Transaction not found." };
-  var patch = { id: p.id, status: p.status, note: String(p.note || "").slice(0, 300) };
+  var patch = { id: p.id, status: p.status };
+  if (p.note !== undefined) patch.note = String(p.note || "").slice(0, 300);   // keep the existing note unless one is sent
   // On approval the admin converts the seller's ₹ amount to USD at the current
   // rate: they send the final amount and currency ($), which is what the wallet
   // is credited (deposit) or debited (withdraw) in. Balances sum approved amounts.
@@ -1037,9 +1053,12 @@ function adminUpdateTx(p) {
   return saveRecord("transactions", patch, function () { return ""; });
 }
 
-// A staff/manager/admin records a deposit (or guarantee top-up) on a seller's
-// behalf. It's created PENDING — a superadmin/manager still has to approve it to
-// credit the wallet. Staff may only do this for their OWN sellers.
+// A staff/manager/admin records a deposit (or guarantee top-up) or a WITHDRAWAL
+// on a seller's behalf. It's created PENDING — a superadmin/manager still has to
+// approve it before it credits / debits the wallet. Staff may only do this for
+// their OWN sellers. A withdrawal is in USD and can't be more than the seller's
+// withdrawable money (wallet − guarantee); with no payout account given, the
+// seller's saved payment details are used.
 function adminAddDeposit(p, meData) {
   var sid = p.seller_id || p.id;
   if (ownsSellerCheck(sid, meData)) return ownsSellerCheck(sid, meData);
@@ -1048,10 +1067,24 @@ function adminAddDeposit(p, meData) {
   var s = readRows("sellers").filter(function (r) { return String(r.id) === String(sid); })[0];
   if (!s) return { ok: false, error: "Seller not found." };
   var type = (p.purpose === "guarantee") ? "guarantee" : (p.type === "withdraw" ? "withdraw" : "deposit");
+  var method = (p.method === "bank" ? "bank" : "usdt"), account = String(p.account || "").trim().slice(0, 200), currency = CURRENCY_SYMBOL;
+  var note = String(p.note || "").trim().slice(0, 300);
+  if (type === "withdraw") {
+    var bal = sellerBalances(sid), avail = round2(bal.walletMoney - bal.guaranteeMoney);
+    if (avail <= 0) return { ok: false, error: "This seller has no withdrawable money (wallet $" + bal.walletMoney.toFixed(2) + " − guarantee $" + bal.guaranteeMoney.toFixed(2) + ")." };
+    if (round2(amount) > avail) return { ok: false, error: "Only $" + avail.toFixed(2) + " can be withdrawn (wallet $" + bal.walletMoney.toFixed(2) + " − guarantee $" + bal.guaranteeMoney.toFixed(2) + ")." };
+    if (!account) account = sellerPayoutAccount(sid, method);
+    if (!account) return { ok: false, error: method === "bank"
+      ? "This seller has no bank account yet. Add their bank account first."
+      : "This seller has no USDT address yet. Add their USDT address first." };
+    currency = "$";   // checked against the wallet in USD
+    var by = String(meData[A.name] || meData[A.user] || "staff");
+    note = (note ? note + " · " : "") + "Requested by " + by;
+  }
   var now = new Date().toISOString(), sh = sheet("transactions");
-  appendNamed("transactions", { id: nextId(sh), seller_id: sid, type: type, method: (p.method === "bank" ? "bank" : "usdt"),
-    amount: round2(amount), currency: CURRENCY_SYMBOL, account: String(p.account || "").slice(0, 200), voucher: "",
-    status: "pending", note: String(p.note || "").slice(0, 300), createdAt: now, updatedAt: now });
+  appendNamed("transactions", { id: nextId(sh), seller_id: sid, type: type, method: method,
+    amount: round2(amount), currency: currency, account: account, voucher: "",
+    status: "pending", note: note.slice(0, 300), createdAt: now, updatedAt: now });
   return { ok: true };
 }
 
@@ -1065,15 +1098,35 @@ function ownsSellerCheck(sid, meData) {
     return { ok: false, error: "You can only manage your own sellers." };
   return "";
 }
+// Guarantee money + the shop's "total visitors" count (shown to the seller on
+// their dashboard). Both live on the seller's Wallet row.
 function adminSetGuarantee(p, meData) {
   var sid = p.seller_id || p.id;
   // Staff may only manage guarantee for the sellers who registered with their code.
   if (ownsSellerCheck(sid, meData)) return ownsSellerCheck(sid, meData);
   var amount = Math.max(0, Number(p.amount) || 0), now = new Date().toISOString();
+  var rec = { guarantee: round2(amount), updatedAt: now };
+  if (p.totalVisitors !== undefined && p.totalVisitors !== "") {
+    var tv = Number(p.totalVisitors);
+    if (!isFinite(tv) || tv < 0) return { ok: false, error: "Total visitors must be 0 or more." };
+    rec.total_visitor = Math.floor(tv);
+  }
+  ensureWalletVisitorColumn();
   var cur = readRows("wallet").filter(function (r) { return String(r.seller_id) === String(sid); })[0];
-  if (cur) saveRecord("wallet", { id: cur.id, guarantee: round2(amount), updatedAt: now }, function () { return ""; });
-  else appendNamed("wallet", { id: nextId(sheet("wallet")), seller_id: sid, guarantee: round2(amount), updatedAt: now });
+  if (cur) { rec.id = cur.id; saveRecord("wallet", rec, function () { return ""; }); }
+  else { rec.id = nextId(sheet("wallet")); rec.seller_id = sid; if (rec.total_visitor === undefined) rec.total_visitor = 0; appendNamed("wallet", rec); }
   return { ok: true };
+}
+// Add the Wallet tab's "total_visitor" column right AFTER "guarantee" (older
+// sheets don't have it). Everything reads/writes by column name, so inserting
+// a column in the middle is safe.
+function ensureWalletVisitorColumn() {
+  var sh = sheet("wallet"), hdr = sheetHeaders("wallet");
+  if (hdr.indexOf("total_visitor") > -1) return;
+  var g = hdr.indexOf("guarantee");
+  if (g < 0) { ensureColumns("wallet", ["total_visitor"]); return; }
+  sh.insertColumnAfter(g + 1);
+  sh.getRange(1, g + 2).setValue("total_visitor");
 }
 
 // Sellers for the admin panel: staff only get the sellers who registered with
@@ -1863,6 +1916,8 @@ function adminCall(b) {
       addTx:           function () { return withLock(function () { return adminAddDeposit(p, me.data); }); },
       updateTx:        function () { return withLock(function () { return adminUpdateTx(p); }); },
       setGuarantee:    function () { return withLock(function () { return adminSetGuarantee(p, me.data); }); },
+      sellerBank:      function () { return adminSellerBank(p, me.data); },
+      saveSellerBank:  function () { return withLock(function () { return adminSaveSellerBank(p, me.data); }); },
       chatList:        function () { return adminChatList(me.data); },
       chatThread:      function () { return adminChatThread(p, me.data); },
       chatSend:        function () { return adminChatSend(p, me.data); },
@@ -2372,6 +2427,7 @@ function migrateToNumericIds() {
 // Creates missing tabs, adds any missing header columns (fills defaults for new
 // role/status columns), and formats identifier-like columns as plain text.
 function initSheets() {
+  ensureWalletVisitorColumn();   // Wallet: total_visitor goes right after guarantee
   Object.keys(SHEETS).forEach(function (k) {
     var cfg = SHEETS[k], sh = sheet(k);
     var have = sh.getRange(1, 1, 1, Math.max(sh.getLastColumn(), 1)).getValues()[0].map(function (x) { return String(x == null ? "" : x).trim(); });

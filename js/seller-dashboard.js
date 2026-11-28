@@ -261,7 +261,9 @@
   /* ------------------------------ Payment settings ----------------------- */
   // Seller's payout details (cash / bank / USDT), saved to the bank_accounts
   // sheet. Opens prefilled with what's stored, so it's editable any time.
-  function openPayment() {
+  // onSaved(bank) (optional) runs after a successful save — e.g. the withdraw
+  // popup refreshes its payout account.
+  function openPayment(onSaved) {
     if (!session.token || !CONFIG.API_URL) { toast(T("sd.relogin"), "err"); return; }
 
     function sw(id, label) {
@@ -335,6 +337,8 @@
         var j = await r.json();
         if (!j.ok) { btn.disabled = false; btn.textContent = T("sd.savebtn"); if (j.frozen) return reloginSoon(j); msg.hidden = false; msg.textContent = j.auth ? T("sd.relogin") : (j.error || "Couldn't save."); return; }
         close(); ok(T("sd.bankadded"));
+        if (typeof onSaved === "function") onSaved(j.bank || { bankOn: body.bankOn, bankName: body.bankName, bankAccName: body.bankAccName,
+          bankAccNo: body.bankAccNo, ifsc: body.ifsc, usdtOn: body.usdtOn, usdtLink: body.usdtLink, usdtAddress: body.usdtAddress });
       } catch (x) { btn.disabled = false; btn.textContent = T("sd.savebtn"); msg.hidden = false; msg.textContent = "Can't reach the server right now."; }
     });
   }
@@ -428,12 +432,10 @@
     $("stSub").textContent = "$" + sub.toFixed(2);
     $("stProfit").textContent = "$" + prof.toFixed(2);
     $("stTotal").textContent = "$" + sub.toFixed(2);
-    // Products are paid from the wallet. A short wallet doesn't block adding:
-    // the balance just goes below zero, and the note says by how much.
-    var bal = wallet.data && wallet.data.balances, warn = $("stWarn"), add = $("stAdd");
-    var have = bal ? Number(bal.walletMoney) || 0 : null, short = have != null && sub > have + 0.0001;
-    if ($("stWallet")) { $("stWallet").textContent = have == null ? "—" : money(have); $("stWallet").style.color = short ? "#b45309" : ""; }
-    if (warn) { warn.hidden = !short; if (short) warn.textContent = T("sd.notenough").replace("{x}", "−" + money(sub - have)); }
+    // Adding products doesn't touch the wallet (no charge), so there's no
+    // balance check or warning here.
+    var warn = $("stWarn"), add = $("stAdd");
+    if (warn) warn.hidden = true;
     if (add) add.disabled = false;
   }
 
@@ -657,6 +659,7 @@
 
   function paintWalletStats(bal) {
     if (!bal) return;
+    if ($("sdVisitors")) $("sdVisitors").textContent = (Math.max(0, Math.floor(Number(bal.totalVisitors) || 0))).toLocaleString("en-US");   // set by staff
     if ($("sdGuarantee")) $("sdGuarantee").textContent = money(bal.guaranteeMoney);
     if ($("sdCardProducts")) $("sdCardProducts").textContent = bal.productCount || 0;
     if ($("sdCardWallet")) $("sdCardWallet").textContent = money(bal.walletMoney);
@@ -799,8 +802,8 @@
         '<div class="sd-wbalrow last"><span>' + esc(T("sd.withdrawable")) + ' :</span> <b id="wdAvail">$' + available.toFixed(2) + '</b></div>' +
         '<div id="wdForm">' +
         '<div class="sd-field"><label>' + esc(T("sd.amount")) + ' <span class="sd-req">*</span></label><input id="wdAmt" type="number" min="1" step="0.01" placeholder="0.00"></div>' +
-        '<div class="sd-field"><label>' + esc(T("sd.operatype")) + '</label><select id="wdOpera" class="sd-select" style="width:100%"><option value="user_balance">' + esc(T("sd.userbalance")) + '</option></select></div>' +
         '<div class="sd-field"><label>' + esc(T("sd.withdrawtype")) + '</label><select id="wdMethod" class="sd-select" style="width:100%"><option value="bank">' + esc(T("sd.bank")) + '</option><option value="usdt">' + esc(T("sd.usdt")) + '</option></select></div>' +
+        '<div class="sd-field"><label>' + esc(T("sd.payoutacct")) + '</label><div class="sd-payout" id="wdAcct"><span class="sd-payout-load">' + esc(T("sd.loadingacct")) + '</span></div></div>' +
         '<div class="sd-field"><label>' + esc(T("sd.message")) + ' <span class="sd-req">*</span></label><textarea id="wdNote" rows="4" placeholder="' + esc(T("sd.messageph")) + '"></textarea></div>' +
         '</div>' +
       '</div>' +
@@ -811,6 +814,43 @@
     $("wdX").onclick = close;
     root.addEventListener("click", function (e) { if (e.target === root) close(); });
     document.addEventListener("keydown", onKey);
+
+    // The seller's saved payout details (Payment Settings), shown for the chosen
+    // withdraw type. Without them the request can't be sent — the box offers to
+    // add them first (opens Payment Settings, then refreshes here).
+    var bank = null, canMoney = false;
+    function acctReady() {
+      if (!bank) return false;
+      return $("wdMethod").value === "bank" ? !!(String(bank.bankName || "").trim() && String(bank.bankAccNo || "").trim())
+                                           : !!String(bank.usdtAddress || bank.usdtLink || "").trim();
+    }
+    function maskNo(n) { n = String(n || "").replace(/\s+/g, ""); return n.length > 4 ? "•••• " + n.slice(-4) : n; }
+    function row(k, v) { return v ? '<div class="sd-payout-row"><span>' + esc(k) + '</span><b>' + esc(v) + '</b></div>' : ""; }
+    function renderAcct() {
+      var box = $("wdAcct"); if (!box) return;
+      var isBank = $("wdMethod").value === "bank";
+      if (!bank) { box.className = "sd-payout"; box.innerHTML = '<span class="sd-payout-load">' + esc(T("sd.loadingacct")) + '</span>'; }
+      else if (acctReady()) {
+        box.className = "sd-payout ok";
+        box.innerHTML = (isBank
+            ? row(T("sd.bankname"), bank.bankName) + row(T("sd.bankaccname"), bank.bankAccName) + row(T("sd.bankaccno"), maskNo(bank.bankAccNo)) + row(T("sd.ifsc"), bank.ifsc)
+            : row(T("sd.usdtaddr"), bank.usdtAddress) + (bank.usdtAddress ? "" : row(T("sd.usdtlink"), bank.usdtLink))) +
+          '<button type="button" class="sd-payout-edit" id="wdAcctEdit">' + esc(T("sd.editdetails")) + '</button>';
+      } else {
+        box.className = "sd-payout missing";
+        box.innerHTML = '<p>' + esc(T(isBank ? "sd.nobankacct" : "sd.nousdtacct")) + '</p>' +
+          '<button type="button" class="sd-btn" id="wdAcctAdd">' + esc(T(isBank ? "sd.addbankacct" : "sd.addusdtacct")) + '</button>';
+      }
+      var go = $("wdAcctAdd") || $("wdAcctEdit");
+      if (go) go.onclick = function () { openPayment(function (saved) { bank = saved; renderAcct(); }); };
+      $("wdSave").disabled = !(canMoney && acctReady());
+    }
+    fetch(CONFIG.API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ action: "sellerBank", token: session.token }) })
+      .then(function (r) { return r.json(); })
+      .then(function (gj) { bank = (gj && gj.ok && gj.bank) || {}; if (document.body.contains(root)) renderAcct(); })
+      .catch(function () { bank = {}; if (document.body.contains(root)) renderAcct(); });
+    $("wdMethod").addEventListener("change", renderAcct);
 
     // Enable the form only when there's money to withdraw; re-checked with
     // fresh balances from the server as soon as they arrive.
@@ -823,23 +863,24 @@
       blk.hidden = can; if (!can) blk.textContent = T("sd.nowithdrawpop");
       form.classList.toggle("sd-disabled", !can);
       form.querySelectorAll("input,select,textarea").forEach(function (el) { el.disabled = !can; });
-      $("wdSave").disabled = !can;
+      canMoney = can; renderAcct();
     }
     applyBalances(bal);
     fetchWallet(false).then(function (d) { if (d && d.balances && document.body.contains(root)) applyBalances(d.balances); });
 
     $("wdSave").addEventListener("click", async function () {
       var msg = $("wdMsg"); msg.hidden = true;
-      var amt = Number($("wdAmt").value) || 0, method = $("wdMethod").value, note = $("wdNote").value.trim(), opera = $("wdOpera").value;
+      var amt = Number($("wdAmt").value) || 0, method = $("wdMethod").value, note = $("wdNote").value.trim();
       function fail(t) { msg.hidden = false; msg.textContent = t; }
       if (!(amt > 0)) return fail(T("sd.amountreq"));
       if (available <= 0) return fail(T("sd.nowithdraw"));
+      if (!acctReady()) return fail(T(method === "bank" ? "sd.nobankacct" : "sd.nousdtacct"));
       if (!note) return fail(T("sd.messagereq"));
       if (!session.token) { reloginSoon(); return; }
       var btn = this; btn.disabled = true; btn.textContent = T("sd.saving");
       try {
         var r = await fetch(CONFIG.API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify({ action: "sellerWithdraw", token: session.token, amount: amt, method: method, note: note, operaType: opera }) });
+          body: JSON.stringify({ action: "sellerWithdraw", token: session.token, amount: amt, method: method, note: note }) });
         var j = await r.json();
         if (!j.ok) { btn.disabled = false; btn.textContent = T("sd.send"); if (j.auth) reloginSoon(j); else fail(j.error || "Couldn't submit."); return; }
         close(); ok(T("sd.reqsent")); await ensureWallet();

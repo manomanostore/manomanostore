@@ -49,7 +49,7 @@ window.I18N = (function () {
       "sd.credit": "Credit Score", "sd.seller": "Seller", "sd.guarantee": "Guarantee Money", "sd.welcome": "Welcome back",
       "sd.overview": "Here's what's happening with your shop today.", "sd.rating": "Rating", "sd.verified": "Shop verified",
       "sd.unverified": "Shop unverified", "sd.verifynow": "Verify Now", "sd.totalproducts": "Total Products", "sd.totalorder": "Total Orders",
-      "sd.totalsales": "Total Sales", "sd.balance": "Wallet Balance", "sd.salesstat": "Sales Statistics", "sd.last7": "Last 7 days",
+      "sd.totalsales": "Total Sales", "sd.visitors": "Shop visitors", "sd.balance": "Wallet Balance", "sd.salesstat": "Sales Statistics", "sd.last7": "Last 7 days",
       "sd.catcount": "Category wise product count", "sd.orders.month": "Orders", "sd.thismonth": "This Month", "sd.neworder": "New Order",
       "sd.cancelled": "Cancelled", "sd.ondelivery": "On delivery", "sd.purchased": "Purchased Package", "sd.current": "Current Package",
       "sd.uploadlimit": "Products Upload Limit", "sd.times": "Times", "sd.expires": "Package Expires at", "sd.upgrade": "Upgrade Plan",
@@ -92,7 +92,7 @@ window.I18N = (function () {
       "sd.usdtpay": "USDT Payment", "sd.usdtlink": "USDT Link", "sd.usdtaddr": "USDT Address", "sd.updateprofile": "Update Profile", "sd.savebtn": "Save", "sd.bankadded": "Bank Account added Successfully!", "sd.paymentdesc": "Set how buyers pay you — cash, bank or USDT.",
       "sd.wallet": "Wallet", "sd.more": "More",
       "sd.withdrawtitle": "Send A Withdraw Request", "sd.walletbalance": "Your wallet balance", "sd.guaranteebalance": "Your guarantee balance",
-      "sd.operatype": "Opera Type", "sd.userbalance": "User Balance", "sd.withdrawtype": "Withdraw Type", "sd.message": "Message",
+      "sd.operatype": "Opera Type", "sd.payoutacct": "Payout account", "sd.loadingacct": "Loading your payout details…", "sd.editdetails": "Edit details", "sd.nobankacct": "No bank account added yet. Add your bank account before sending a withdrawal request.", "sd.nousdtacct": "No USDT address added yet. Add your USDT address before sending a withdrawal request.", "sd.addbankacct": "Add bank account", "sd.addusdtacct": "Add USDT address", "sd.userbalance": "User Balance", "sd.withdrawtype": "Withdraw Type", "sd.message": "Message",
       "sd.messageph": "I want to withdraw my money", "sd.send": "Send", "sd.messagereq": "Please enter a message."
     },
     hi: {
@@ -116,7 +116,7 @@ window.I18N = (function () {
       "sd.credit": "क्रेडिट स्कोर", "sd.seller": "विक्रेता", "sd.guarantee": "गारंटी राशि", "sd.welcome": "वापसी पर स्वागत है",
       "sd.overview": "आज आपकी दुकान में क्या हो रहा है।", "sd.rating": "रेटिंग", "sd.verified": "शॉप सत्यापित",
       "sd.unverified": "शॉप असत्यापित", "sd.verifynow": "अभी सत्यापित करें", "sd.totalproducts": "कुल प्रोडक्ट", "sd.totalorder": "कुल ऑर्डर",
-      "sd.totalsales": "कुल बिक्री", "sd.balance": "वॉलेट बैलेंस", "sd.salesstat": "बिक्री आँकड़े", "sd.last7": "पिछले 7 दिन",
+      "sd.totalsales": "कुल बिक्री", "sd.visitors": "शॉप विज़िटर्स", "sd.balance": "वॉलेट बैलेंस", "sd.salesstat": "बिक्री आँकड़े", "sd.last7": "पिछले 7 दिन",
       "sd.catcount": "श्रेणी अनुसार प्रोडक्ट गिनती", "sd.orders.month": "ऑर्डर", "sd.thismonth": "इस महीने", "sd.neworder": "नया ऑर्डर",
       "sd.cancelled": "रद्द", "sd.ondelivery": "डिलीवरी पर", "sd.purchased": "खरीदा गया पैकेज", "sd.current": "वर्तमान पैकेज",
       "sd.uploadlimit": "प्रोडक्ट अपलोड सीमा", "sd.times": "बार", "sd.expires": "पैकेज समाप्ति", "sd.upgrade": "प्लान अपग्रेड करें",
@@ -159,7 +159,7 @@ window.I18N = (function () {
       "sd.usdtpay": "USDT भुगतान", "sd.usdtlink": "USDT लिंक", "sd.usdtaddr": "USDT पता", "sd.updateprofile": "प्रोफ़ाइल अपडेट करें", "sd.savebtn": "सहेजें", "sd.bankadded": "बैंक खाता सफलतापूर्वक जोड़ा गया!", "sd.paymentdesc": "तय करें कि खरीदार आपको कैसे भुगतान करें — कैश, बैंक या USDT।",
       "sd.wallet": "वॉलेट", "sd.more": "और",
       "sd.withdrawtitle": "निकासी अनुरोध भेजें", "sd.walletbalance": "आपका वॉलेट बैलेंस", "sd.guaranteebalance": "आपका गारंटी बैलेंस",
-      "sd.operatype": "ऑपरेशन प्रकार", "sd.userbalance": "यूज़र बैलेंस", "sd.withdrawtype": "निकासी प्रकार", "sd.message": "संदेश",
+      "sd.operatype": "ऑपरेशन प्रकार", "sd.payoutacct": "भुगतान खाता", "sd.loadingacct": "आपका भुगतान विवरण लोड हो रहा है…", "sd.editdetails": "विवरण बदलें", "sd.nobankacct": "अभी तक कोई बैंक खाता नहीं जोड़ा गया। निकासी अनुरोध भेजने से पहले अपना बैंक खाता जोड़ें।", "sd.nousdtacct": "अभी तक कोई USDT पता नहीं जोड़ा गया। निकासी अनुरोध भेजने से पहले अपना USDT पता जोड़ें।", "sd.addbankacct": "बैंक खाता जोड़ें", "sd.addusdtacct": "USDT पता जोड़ें", "sd.userbalance": "यूज़र बैलेंस", "sd.withdrawtype": "निकासी प्रकार", "sd.message": "संदेश",
       "sd.messageph": "मैं अपना पैसा निकालना चाहता/चाहती हूँ", "sd.send": "भेजें", "sd.messagereq": "कृपया एक संदेश दर्ज करें।"
     }
   };

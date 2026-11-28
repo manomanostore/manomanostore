@@ -1257,7 +1257,8 @@ window.ADMIN = (function () {
       var nm = esc(s.shopName || s.name || '');
       var btns = [];
       if (can("addTx")) btns.push('<button type="button" class="btn btn-primary adm-mini" data-dep="'+esc(s.id)+'" data-name="'+nm+'">Add deposit</button>');
-      if (can("setGuarantee")) btns.push('<button type="button" class="btn btn-ghost adm-mini" data-guar="'+esc(s.id)+'" data-name="'+nm+'" data-amt="'+esc(s.guaranteeMoney)+'">Set guarantee</button>');
+      if (can("addTx")) btns.push('<button type="button" class="btn btn-ghost adm-mini" data-wd="'+esc(s.id)+'" data-name="'+nm+'" data-wallet="'+esc(s.walletMoney)+'" data-guar-amt="'+esc(s.guaranteeMoney)+'">Add withdrawal</button>');
+      if (can("setGuarantee")) btns.push('<button type="button" class="btn btn-ghost adm-mini" data-guar="'+esc(s.id)+'" data-name="'+nm+'" data-amt="'+esc(s.guaranteeMoney)+'" data-vis="'+esc(s.totalVisitors || 0)+'">Set guarantee &amp; Visitors</button>');
       var act = btns.length ? '<div class="adm-actions">'+btns.join("")+'</div>' : '<span class="adm-cell-sub">—</span>';
       return '<tr>'+
         '<td><div class="adm-cell-main">'+esc(s.shopName || s.name || '—')+'</div><div class="adm-cell-sub">'+esc(s.email || '')+'</div></td>'+
@@ -1324,9 +1325,11 @@ window.ADMIN = (function () {
       } else if (b.dataset.editamt) {
         editTxForm(b.dataset.editamt, b.dataset.amt, b.dataset.cur, b.dataset.type, b.dataset.status);
       } else if (b.dataset.guar) {
-        guaranteeForm(b.dataset.guar, b.dataset.name, b.dataset.amt);
+        guaranteeForm(b.dataset.guar, b.dataset.name, b.dataset.amt, b.dataset.vis);
       } else if (b.dataset.dep) {
         depositForm(b.dataset.dep, b.dataset.name);
+      } else if (b.dataset.wd) {
+        withdrawForm(b.dataset.wd, b.dataset.name, Number(b.dataset.wallet) || 0, Number(b.dataset.guarAmt) || 0);
       }
     };
   }
@@ -1401,13 +1404,117 @@ window.ADMIN = (function () {
       });
   }
 
-  function guaranteeForm(id, name, amt) {
-    modal("Set guarantee — " + name,
-      '<div class="adm-form-cols">'+f("gAmt", "Guarantee money ("+esc(C.CURRENCY_CODE)+")", '<input id="gAmt" type="number" min="0" step="0.01" value="'+esc(amt || 0)+'">')+'</div>',
+  // Withdrawal request on a seller's behalf (USD, up to wallet − guarantee).
+  // Created Pending: a manager/admin approves it before it debits the wallet.
+  function withdrawForm(id, name, wallet, guar) {
+    var avail = Math.max(0, Math.round((wallet - guar) * 100) / 100);
+    modal("Add withdrawal — " + name,
+      '<div class="adm-kvs" style="margin-bottom:14px;grid-template-columns:repeat(3,1fr)">'+
+        '<div class="adm-kv"><span>Wallet balance</span><b>'+esc(money(wallet))+'</b></div>'+
+        '<div class="adm-kv"><span>Guarantee money</span><b>'+esc(money(guar))+'</b></div>'+
+        '<div class="adm-kv"><span>Withdrawable</span><b class="adm-profit">'+esc(money(avail))+'</b></div></div>'+
+      (avail > 0 ? '' : '<p class="adm-hint" style="color:#b4121f">This seller has nothing to withdraw — their wallet must be above their guarantee money.</p>')+
+      '<div class="adm-form-cols">'+
+        f("wAmt", "Amount (USD)", '<input id="wAmt" type="number" min="0.01" max="'+avail+'" step="0.01" required value="" placeholder="Up to '+esc(avail.toFixed(2))+'">')+
+        f("wMethod", "Withdraw to", '<select id="wMethod"><option value="bank">Bank</option><option value="usdt">USDT</option></select>')+
+        '<div class="field full"><label>Payout account</label><div class="adm-payout" id="wAcctBox"><span class="adm-payout-load">Loading the seller\'s payment details…</span></div></div>'+
+        f("wNote", "Note (optional)", '<input id="wNote" type="text" maxlength="250" placeholder="Reference / remark">', "full")+
+      '</div><p class="adm-hint">This withdrawal is created as <b>Pending</b>. A manager or admin must approve it before it is taken from the wallet.</p>',
       async function () {
-        var r = await api("setGuarantee", { seller_id: id, amount: Math.max(0, Number($("gAmt").value) || 0) });
+        var amt = Math.round((Number($("wAmt").value) || 0) * 100) / 100;
+        if (!(amt > 0)) return "Enter a valid amount.";
+        if (amt > avail) return "Only " + money(avail) + " can be withdrawn (wallet − guarantee).";
+        if (!acctReady()) return $("wMethod").value === "bank" ? "Add the seller's bank account first." : "Add the seller's USDT address first.";
+        var r = await api("addTx", { seller_id: id, type: "withdraw", amount: amt, method: $("wMethod").value, note: $("wNote").value });
         if (!r.ok) return r.error;
-        toast("Guarantee updated"); route();
+        toast("Withdrawal request added — pending approval"); route();
+      });
+
+    // The seller's saved payout details for the chosen method. Without them the
+    // request can't be saved: the box offers to add them here first.
+    var bank = null, editing = false;
+    function acctReady() {
+      if (!bank) return false;
+      return $("wMethod").value === "bank" ? !!(String(bank.bankName || "").trim() && String(bank.bankAccNo || "").trim())
+                                          : !!String(bank.usdtAddress || bank.usdtLink || "").trim();
+    }
+    function kv(k, v) { return v ? '<div class="adm-payout-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>' : ""; }
+    function inp(idx, label, val, ph) { return '<label class="adm-payout-in"><span>'+label+'</span><input id="'+idx+'" type="text" maxlength="200" value="'+esc(val || "")+'" placeholder="'+esc(ph || "")+'"></label>'; }
+    function paint() {
+      var box = $("wAcctBox"); if (!box) return;
+      var isBank = $("wMethod").value === "bank", save = $("mSave");
+      if (!bank) { box.className = "adm-payout"; box.innerHTML = '<span class="adm-payout-load">Loading the seller\'s payment details…</span>'; }
+      else if (editing) {
+        box.className = "adm-payout edit";
+        box.innerHTML = (isBank
+            ? inp("bkName", "Bank name", bank.bankName, "e.g. State Bank of India") + inp("bkAccName", "Account holder name", bank.bankAccName) +
+              inp("bkAccNo", "Account number", bank.bankAccNo) + inp("bkIfsc", "IFSC code", bank.ifsc)
+            : inp("bkUsdt", "USDT (TRC20) address", bank.usdtAddress, "T…")) +
+          '<div class="adm-payout-acts"><button type="button" class="btn btn-ghost adm-mini" id="bkCancel">Cancel</button>'+
+          '<button type="button" class="btn btn-primary adm-mini" id="bkSave">'+(isBank ? "Save bank account" : "Save USDT address")+'</button></div>'+
+          '<div class="adm-payout-err" id="bkErr" hidden></div>';
+        box.querySelectorAll("input").forEach(function (el) { el.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); saveBank(); } });
+          el.addEventListener("input", function () { $("bkErr").hidden = true; }); });
+        $("bkCancel").onclick = function () { editing = false; paint(); };
+        $("bkSave").onclick = saveBank;
+        var first = box.querySelector("input"); if (first) first.focus();
+      } else if (acctReady()) {
+        box.className = "adm-payout ok";
+        box.innerHTML = (isBank
+            ? kv("Bank name", bank.bankName) + kv("Account holder", bank.bankAccName) + kv("Account number", bank.bankAccNo) + kv("IFSC", bank.ifsc)
+            : kv("USDT address", bank.usdtAddress) + (bank.usdtAddress ? "" : kv("USDT link", bank.usdtLink))) +
+          '<button type="button" class="adm-payout-link" id="bkEdit">Edit details</button>';
+        $("bkEdit").onclick = function () { editing = true; paint(); };
+      } else {
+        box.className = "adm-payout missing";
+        box.innerHTML = '<p>'+(isBank ? "This seller has no bank account yet. Add their bank account before sending this withdrawal request."
+                                      : "This seller has no USDT address yet. Add their USDT address before sending this withdrawal request.")+'</p>'+
+          '<button type="button" class="btn btn-primary adm-mini" id="bkAdd">'+(isBank ? "Add bank account" : "Add USDT address")+'</button>';
+        $("bkAdd").onclick = function () { editing = true; paint(); };
+      }
+      if (save) save.disabled = !(avail > 0 && acctReady()) || editing;
+    }
+    async function saveBank() {
+      var isBank = $("wMethod").value === "bank", err = $("bkErr"), btn = $("bkSave");
+      var next = Object.assign({}, bank);
+      if (isBank) {
+        next.bankName = $("bkName").value.trim(); next.bankAccName = $("bkAccName").value.trim();
+        next.bankAccNo = $("bkAccNo").value.trim(); next.ifsc = $("bkIfsc").value.trim();
+        if (!next.bankName || !next.bankAccName || !next.bankAccNo || !next.ifsc) { err.hidden = false; err.textContent = "Fill in the bank name, account holder, account number and IFSC."; return; }
+        next.bankOn = 1;
+      } else {
+        next.usdtAddress = $("bkUsdt").value.trim();
+        if (!next.usdtAddress) { err.hidden = false; err.textContent = "Enter the USDT address."; return; }
+        next.usdtOn = 1;
+      }
+      btn.disabled = true; btn.textContent = "Saving…";
+      var r = await api("saveSellerBank", Object.assign({ sellerId: id }, next));
+      if (!r.ok) { btn.disabled = false; btn.textContent = isBank ? "Save bank account" : "Save USDT address"; err.hidden = false; err.textContent = r.error || "Couldn't save."; return; }
+      bank = r.bank || next; editing = false; paint();
+      toast(isBank ? "Bank account saved" : "USDT address saved");
+    }
+    $("wMethod").addEventListener("change", function () { editing = false; paint(); });
+    paint();
+    api("sellerBank", { sellerId: id }).then(function (r) {
+      bank = (r && r.ok && r.bank) || {};
+      if (!r || !r.ok) toast((r && r.error) || "Couldn't load the seller's payment details.");
+      paint();
+    }).catch(function () { bank = {}; paint(); });
+  }
+
+  function guaranteeForm(id, name, amt, vis) {
+    modal("Set guarantee & Visitors — " + name,
+      '<div class="adm-form-cols">'+
+        f("gAmt", "Guarantee money ("+esc(C.CURRENCY_CODE)+")", '<input id="gAmt" type="number" min="0" step="0.01" value="'+esc(amt || 0)+'">')+
+        f("gVis", "Total visitors", '<input id="gVis" type="number" min="0" step="1" inputmode="numeric" value="'+esc(vis || 0)+'">'+
+          '<small class="adm-hint-sm">Shown to the seller on their dashboard as shop visitors.</small>')+
+      '</div>',
+      async function () {
+        var v = $("gVis").value.trim();
+        if (v !== "" && (!/^\d+$/.test(v))) return "Total visitors must be a whole number (0 or more).";
+        var r = await api("setGuarantee", { seller_id: id, amount: Math.max(0, Number($("gAmt").value) || 0), totalVisitors: v === "" ? 0 : Number(v) });
+        if (!r.ok) return r.error;
+        toast("Guarantee and visitors updated"); route();
       });
   }
 
