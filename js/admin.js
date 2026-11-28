@@ -6,7 +6,11 @@
 window.ADMIN = (function () {
   var C = window.CONFIG;
   var SKEY = "mm_admin";
-  var STATUSES = ["pending", "received", "processing", "shipped", "delivered", "cancelled"];
+  // Order statuses, in workflow order. "shipped" is shown as "On the way"; old
+  // "received" orders count as Pending (the server reports them that way too).
+  var STATUSES = ["pending", "processing", "shipped", "delivered", "cancelled"];
+  var ST_LABEL = { shipped: "On the way", received: "Pending" };
+  function stLabel(st) { return ST_LABEL[st] || cap(st); }
   var session = null, catalog = null;
   var ADMIN_ROLES = ["superadmin", "manager", "staff"];
   // Mirror of PERMS in Code.gs (the server enforces these; here we just hide UI).
@@ -58,7 +62,7 @@ window.ADMIN = (function () {
     return '<svg width="'+(size||18)+'" height="'+(size||18)+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+ic[name]+'</svg>';
   }
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (m) { return { "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]; }); }
-  function money(n) { return DATA.money(Number(n) || 0); }
+  function money(n) { n = Number(n) || 0; return n < -0.004 ? "−" + DATA.money(-n) : DATA.money(n); }   // negative wallet → "−$64.05"
   // All dates in Indian Standard Time: "27/11/2026" and "12:47 AM IST".
   var IST_D = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric" });
   var IST_T = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", hour12: true });
@@ -389,7 +393,7 @@ window.ADMIN = (function () {
   // After catalog edits, make sure this browser's shop shows them straight away.
   function catalogChanged() { catalog = null; DATA.clearSheetCache(); }
 
-  function pill(text, kind) { return '<span class="adm-pill '+esc(kind || text)+'">'+esc(cap(text))+'</span>'; }
+  function pill(text, kind) { return '<span class="adm-pill '+esc(kind || text)+'">'+esc(stLabel(text))+'</span>'; }
   function empty(title, sub, action) {
     return '<div class="adm-empty"><h3>'+esc(title)+'</h3><p>'+esc(sub)+'</p>'+(action || "")+'</div>';
   }
@@ -418,7 +422,7 @@ window.ADMIN = (function () {
     $("admView").innerHTML =
       '<div class="adm-kpis">'+
         kpi("Revenue", money(s.revenue), "Excludes cancelled orders") +
-        kpi("Orders", s.orders, ((s.byStatus.pending || 0) + (s.byStatus.received || 0)) + " awaiting processing", "#orders") +
+        kpi("Orders", s.orders, (s.byStatus.pending || 0) + " awaiting processing", "#orders") +
         kpi("Products", s.products, s.hiddenProducts ? s.hiddenProducts + " hidden" : "All visible", "#products") +
         (canRoute("vendors") ? kpi("Sellers", s.vendors, s.pendingVendors ? s.pendingVendors + " pending approval" : "Manage shops", "#vendors") : "") +
       '</div>'+
@@ -429,7 +433,7 @@ window.ADMIN = (function () {
         '<section class="adm-card"><div class="adm-card-head"><h2>Orders by status</h2></div>'+
           '<div class="adm-bars">'+STATUSES.map(function (st) {
             var n = s.byStatus[st] || 0;
-            return '<div class="adm-bar"><span>'+cap(st)+'</span><div class="track"><i class="'+st+'" style="width:'+Math.round(n / total * 100)+'%"></i></div><b>'+n+'</b></div>';
+            return '<div class="adm-bar"><span>'+stLabel(st)+'</span><div class="track"><i class="'+st+'" style="width:'+Math.round(n / total * 100)+'%"></i></div><b>'+n+'</b></div>';
           }).join("")+'</div>'+
           (s.products ? '' : '<div class="adm-hint">Your Products tab is empty. <a href="#products">Import the sample catalog</a> to get started.</div>')+
         '</section>'+
@@ -457,7 +461,7 @@ window.ADMIN = (function () {
       var base = scoped(), list = orderFilter ? base.filter(function (o) { return o.status === orderFilter; }) : base;
       $("ordStatus").innerHTML = '<option value="">All statuses ('+base.length+')</option>'+
         STATUSES.map(function (st) { var n = base.filter(function (o) { return o.status === st; }).length;
-          return '<option value="'+st+'"'+(orderFilter === st ? " selected" : "")+'>'+cap(st)+' ('+n+')</option>'; }).join("");
+          return '<option value="'+st+'"'+(orderFilter === st ? " selected" : "")+'>'+stLabel(st)+' ('+n+')</option>'; }).join("");
       $("ordersHead").innerHTML = orderSeller ? "<h3>Orders for "+esc(sellerName(sellers.filter(function (s) { return String(s.id) === orderSeller; })[0] || {}))+"</h3>" : "";
       var pages = Math.max(1, Math.ceil(list.length / ORDERS_PER_PAGE));
       orderPage = Math.min(Math.max(1, orderPage), pages);
@@ -604,7 +608,7 @@ window.ADMIN = (function () {
           '<div class="field"><label for="eoQty">Quantity *</label><div class="adm-qty">'+
             '<button type="button" data-q="-1" aria-label="Less">−</button><input id="eoQty" type="number" min="1" max="9999" step="1" inputmode="numeric" required value="'+esc(it.qty || 1)+'">'+
             '<button type="button" data-q="1" aria-label="More">+</button></div></div>'+
-          f("eoStatus", "Status", '<select id="eoStatus">'+STATUSES.map(function (st) { return '<option value="'+st+'"'+(o.status === st ? " selected" : "")+'>'+cap(st)+'</option>'; }).join("")+'</select>')+
+          f("eoStatus", "Status", '<select id="eoStatus">'+STATUSES.map(function (st) { return '<option value="'+st+'"'+(o.status === st ? " selected" : "")+'>'+stLabel(st)+'</option>'; }).join("")+'</select>')+
         '</div>'+
         '<div class="adm-form-cols">'+
           f("eoPhone", "Phone <span class=\"adm-opt\">optional</span>", '<input id="eoPhone" type="tel" maxlength="30" autocomplete="off" value="'+esc(o.customerPhone)+'">')+
@@ -668,7 +672,7 @@ window.ADMIN = (function () {
         var count = items.reduce(function (n, it) { return n + (Number(it.qty) || 1); }, 0);
         var status = editable
           ? '<select class="adm-status-sel '+esc(o.status)+'" data-order="'+esc(o.id)+'" aria-label="Status of order '+esc(o.id)+'">'+
-              STATUSES.map(function (st) { return '<option value="'+st+'"'+(o.status === st ? " selected" : "")+'>'+cap(st)+'</option>'; }).join("")+'</select>'
+              STATUSES.map(function (st) { return '<option value="'+st+'"'+(o.status === st ? " selected" : "")+'>'+stLabel(st)+'</option>'; }).join("")+'</select>'
           : pill(o.status);
         var sub = o.customerPhone || (o.customerName || /^ORP\d{13}$/.test(o.identifier || "") ? "" : o.identifier);
         var details = [];
@@ -1133,11 +1137,9 @@ window.ADMIN = (function () {
               (v.hasPassword === false ? '<div class="adm-cell-sub" style="color:#b45309">No password — can\'t sign in yet</div>' : '')+'</td>'+
             '<td><div class="adm-cell-main">'+esc(v.name || '—')+'</div>'+(v.email ? '<div class="adm-cell-sub"><a class="adm-link" href="mailto:'+esc(v.email)+'">'+esc(v.email)+'</a></div>' : '')+(v.phone?'<div class="adm-cell-sub">'+esc(v.phone)+'</div>':'')+'</td>'+
             '<td>'+(count[String(v.id)] || 0)+'</td>'+
-            '<td>'+pill(canLogin ? "active" : "pending")+'</td>'+
+            '<td>'+(v.frozen ? pill("frozen", "blocked") : pill(canLogin ? "active" : "pending"))+'</td>'+
             '<td>'+pill(shopOk ? "verified" : "unverified")+'</td>'+
             '<td class="r"><div class="adm-actions">'+
-              '<button type="button" class="btn btn-ghost adm-mini" data-login="'+esc(v.id)+'" data-to="'+(canLogin?'0':'1')+'">'+(canLogin?'Revoke':'Approve')+'</button>'+
-              '<button type="button" class="btn btn-ghost adm-mini" data-shop="'+esc(v.id)+'" data-to="'+(shopOk?'0':'1')+'">'+(shopOk?'Unverify':'Verify')+'</button>'+
               '<button type="button" class="adm-icon-btn" data-edit="'+esc(v.id)+'" aria-label="Edit '+esc(v.shopName||v.name)+'">'+svg("edit")+'</button>'+
               (can("deleteVendor") ? '<button type="button" class="adm-icon-btn danger" data-del="'+esc(v.id)+'" aria-label="Delete '+esc(v.shopName||v.name)+'">'+svg("trash")+'</button>' : '')+'</div></td></tr>';
         }).join("")+'</tbody></table></div>'
@@ -1150,10 +1152,9 @@ window.ADMIN = (function () {
     if ($("venStaff")) $("venStaff").onchange = function () { venStaff = this.value; route(); };
     if ($("addVen2")) $("addVen2").onclick = function () { vendorForm(null); };
     $("admView").onclick = async function (e) {
-      var b = e.target.closest("button[data-edit],button[data-del],button[data-login],button[data-shop]"); if (!b) return;
-      var v = cat.vendors.filter(function (x) { return String(x.id) === (b.dataset.edit || b.dataset.del || b.dataset.login || b.dataset.shop); })[0];
-      if (b.dataset.login !== undefined) { var rl = await api("saveVendor", { id: v.id, status: b.dataset.to === "1" ? "active" : "pending" }); if (!rl.ok) { toast(rl.error, true); return; } catalogChanged(); toast(b.dataset.to === "1" ? "Login approved — seller can sign in" : "Login revoked"); route(); return; }
-      if (b.dataset.shop !== undefined) { var rs = await api("saveVendor", { id: v.id, shop_status: b.dataset.to === "1" ? 1 : 0 }); if (!rs.ok) { toast(rs.error, true); return; } catalogChanged(); toast(b.dataset.to === "1" ? "Shop verified" : "Shop set unverified"); route(); return; }
+      var b = e.target.closest("button[data-edit],button[data-del]"); if (!b) return;
+      var v = cat.vendors.filter(function (x) { return String(x.id) === (b.dataset.edit || b.dataset.del); })[0];
+      // Login access, shop verification and account freeze are changed in the Edit form.
       if (b.dataset.edit) vendorForm(v);
       if (b.dataset.del) {
         if (!(await confirmDialog({ title: "Delete this seller?", confirmLabel: "Delete seller",
@@ -1167,10 +1168,11 @@ window.ADMIN = (function () {
   function vendorForm(v) {
     var isNew = !v; v = v || { shopName: "", name: "", email: "", phone: "", status: "pending", shopStatus: "unverified" };
     var loginSel = '<select id="vStatus"><option value="active"'+(v.status==="active"?" selected":"")+'>Approved — can sign in</option><option value="pending"'+(v.status!=="active"?" selected":"")+'>Pending — sign-in blocked</option></select>';
+    var freezeSel = '<select id="vFrozen"><option value="0"'+(v.frozen?"":" selected")+'>Active</option><option value="1"'+(v.frozen?" selected":"")+'>Frozen — can\'t sign in</option></select>';
     var shopSel = '<select id="vShopStatus"><option value="1"'+(v.shopStatus==="verified"?" selected":"")+'>Verified</option><option value="0"'+(v.shopStatus!=="verified"?" selected":"")+'>Unverified</option></select>';
     var codeNote = isNew && role() === "staff"
       ? f("vCode", "Staff code", '<input value="'+esc(myStaffCode())+'" readonly><small class="adm-hint-sm">The seller is added under your code.</small>') : "";
-    var pwField = f("vPw", (isNew ? "Password" : "New password") + ' <span class="opt">(' + (isNew ? "needed to sign in" : "leave blank to keep") + ')</span>',
+    var pwField = f("vPw", (isNew ? "Password" : "Set new password") + ' <span class="opt">(' + (isNew ? "needed to sign in" : "leave blank to keep the current one") + ')</span>',
       '<input id="vPw" type="password" minlength="8" autocomplete="new-password" placeholder="At least 8 characters">');
     // Shop created date as an IST calendar day (YYYY-MM-DD) for the date picker.
     var IST_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" });
@@ -1193,6 +1195,7 @@ window.ADMIN = (function () {
         f("vPhone", "Phone", '<input id="vPhone" type="tel" value="'+esc(v.phone)+'">') +
         f("vStatus", "Login access", loginSel) +
         f("vShopStatus", "Shop status", shopSel) +
+        f("vFrozen", "Account", freezeSel) +
         f("vRating", "Rating <span class=\"opt\">(0–5)</span>", '<input id="vRating" type="number" min="0" max="5" step="0.5" value="'+esc(v.rating == null ? '' : v.rating)+'" placeholder="0–5">') +
         f("vCreated", "Shop created date", '<input id="vCreated" type="date" max="'+todayIst+'" value="'+esc(createdDay)+'">'+
           '<small class="adm-hint-sm">Shown on the shop page as “Seller since”.</small>') +
@@ -1203,7 +1206,7 @@ window.ADMIN = (function () {
         var rating = Math.min(5, Math.max(0, Number($("vRating").value) || 0));
         var email = $("vEmail").value.trim(), phone = $("vPhone").value.trim(), pw = $("vPw").value;
         if (email && !AUTH.isEmail(email)) return "Enter a valid email address.";
-        var payload = { id: isNew ? undefined : v.id, shopName: $("vShop").value.trim(), name: $("vName").value.trim(), email: email, phone: phone, status: $("vStatus").value, shop_status: $("vShopStatus").value, rating: rating };
+        var payload = { id: isNew ? undefined : v.id, shopName: $("vShop").value.trim(), name: $("vName").value.trim(), email: email, phone: phone, status: $("vStatus").value, shop_status: $("vShopStatus").value, rating: rating, frozen: $("vFrozen").value === "1" };
         if (pw) {
           if (pw.length < 8) return "Password must be at least 8 characters.";
           // same hash the seller sign-in page makes: salt "seller:<email, or mobile digits>"
@@ -1219,7 +1222,8 @@ window.ADMIN = (function () {
         if (day && day !== createdDay) payload.createdAt = day;   // only when changed (keeps the original time otherwise)
         var r = await api("saveVendor", payload);
         if (!r.ok) return r.error;
-        catalogChanged(); toast(isNew ? "Seller added" : "Seller saved"); route();
+        catalogChanged();
+        toast(isNew ? "Seller added" : pw ? "Seller saved — new password set. They've been signed out and must use the new password." : "Seller saved"); route();
       });
     enhancePasswords(document.querySelector(".adm-modal"));
   }

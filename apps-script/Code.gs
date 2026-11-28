@@ -57,7 +57,9 @@ var FROZEN_MSG = "Your account has been frozen. Please contact support.";
 
 // Currency symbol stored with every wallet transaction (change once here).
 var CURRENCY_SYMBOL = "₹";
-var ORDER_STATUSES = ["pending", "received", "processing", "shipped", "delivered", "cancelled"];
+// Order workflow. "shipped" is shown as "On the way" in the panels; older
+// "received" orders are read as "pending" (see orderRec).
+var ORDER_STATUSES = ["pending", "processing", "shipped", "delivered", "cancelled"];
 
 var SHEETS = {
   users:      { name: "Users",      headers: ["id","username","name","passwordHash","role","status","createdAt","updatedAt","lastLoginAt","tokenHash","tokenExpires","staff_code"],
@@ -686,8 +688,9 @@ function sellerDeliveredQty(sellerId) {
 // Items: [{ productId, qty }]. The cost (price × qty) is deducted from the
 // seller's wallet money as an approved "purchase" transaction, so it shows in
 // their transaction history. A product already in the shop gets the new units
-// ADDED to its quantity (and only those units are charged). Refused when the
-// wallet doesn't cover the total.
+// ADDED to its quantity (and only those units are charged). Allowed even when
+// the wallet doesn't cover the total: the wallet then goes below zero (shown as
+// a negative balance) until the seller recharges or delivered orders pay it back.
 function sellerAddProducts(b) {
   try {
     var me = requireSeller(b.token);
@@ -703,9 +706,6 @@ function sellerAddProducts(b) {
 
     var cost = round2(buy.reduce(function (n, pid) { return n + (Number(cat[pid].price) || 0) * want[pid]; }, 0));
     var wallet = sellerBalances(me.id).walletMoney;
-    if (cost > wallet + 0.0001)
-      return { ok: false, error: "Not enough wallet balance. These products cost $" + cost.toFixed(2) +
-        " but your wallet has $" + Math.max(0, wallet).toFixed(2) + ". Recharge your wallet and try again." };
 
     var mineRows = readRows("sellerproducts").filter(function (r) { return String(r.seller_id) === String(me.id); });
     var byPid = {}; mineRows.forEach(function (r) { byPid[String(r.product_id)] = r; });
@@ -852,7 +852,8 @@ function sellerWallet(b) {
     var me = requireSeller(b.token);
     var txs = readRows("transactions").filter(function (r) { return r.id !== "" && String(r.seller_id) === String(me.id); }).map(txPublic).reverse();
     txs = txs.concat(deliveredTxs(me.id)).sort(byDateDesc);   // + money added by delivered orders
-    return { ok: true, balances: sellerBalances(me.id), depositAddress: USDT_ADDRESS, transactions: txs };
+    var prof = publicSeller(me, ""); delete prof.token;   // current shop details (rating, verified…) for the panel
+    return { ok: true, balances: sellerBalances(me.id), depositAddress: USDT_ADDRESS, transactions: txs, seller: prof };
   } catch (err) { return authErr(err); }
 }
 
@@ -1256,7 +1257,7 @@ function createOrder(b) {
   ensureColumns("orders", SHEETS.orders.headers);
   var id = nextId(sheet("orders")), now = istNow();
   appendNamed("orders", { id: id, userId: Number(b.userId) || b.userId || "guest", identifier: normId(b.identifier) || "",
-    itemsJson: JSON.stringify(b.items || []), total: Number(b.total) || 0, status: "received", createdAt: now, updatedAt: now });
+    itemsJson: JSON.stringify(b.items || []), total: Number(b.total) || 0, status: "pending", createdAt: now, updatedAt: now });
   return { ok: true, orderId: id };
 }
 
@@ -1271,10 +1272,12 @@ function getOrders(userId) {
 function orderItemsTotal(items) {
   return round2((items || []).reduce(function (n, it) { return n + (Number(it.price) || 0) * (Number(it.qty) || 1); }, 0));
 }
+// Stored status → current list ("received", blank or unknown → "pending").
+function orderStatus(s) { s = String(s || "").trim().toLowerCase(); return ORDER_STATUSES.indexOf(s) > -1 ? s : "pending"; }
 function orderRec(o) {
   var items = safeParse(o.itemsJson), t = Number(o.total);
   return { id: Number(o.id) || o.id, userId: o.userId, identifier: String(o.identifier || ""), items: items,
-           total: (o.total === "" || isNaN(t)) ? orderItemsTotal(items) : t, status: String(o.status || "received"), createdAt: o.createdAt,
+           total: (o.total === "" || isNaN(t)) ? orderItemsTotal(items) : t, status: orderStatus(o.status), createdAt: o.createdAt,
            sellerId: o.seller_id === "" || o.seller_id == null ? "" : (Number(o.seller_id) || o.seller_id),
            customerName: String(o.customer_name || ""), customerPhone: String(o.customer_phone || ""),
            address: String(o.address || ""), note: String(o.note || ""), createdBy: String(o.created_by || ""),

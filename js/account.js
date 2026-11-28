@@ -132,7 +132,7 @@ window.ACCOUNT = (function () {
       '<div class="order-top">'+
         '<div><div class="order-id">Order '+UI.esc(orderNo(o.id))+'</div>'+
           '<div class="order-date">Placed '+UI.esc(dateTxt)+'</div></div>'+
-        '<span class="status st-'+UI.esc(st)+'">'+UI.esc(st.charAt(0).toUpperCase() + st.slice(1))+'</span>'+
+        '<span class="status st-'+UI.esc(st)+'">'+UI.esc(st === "shipped" ? "On the way" : st === "received" ? "Pending" : st.charAt(0).toUpperCase() + st.slice(1))+'</span>'+
       '</div>'+
       (thumbs ? '<div class="order-thumbs">'+thumbs+'</div>' : "")+
       '<div class="order-bottom">'+

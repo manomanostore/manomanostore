@@ -488,3 +488,5 @@ a.adm-kpi:hover{transform:translateY(-2px);box-shadow:var(--shadow-lg)}
 .adm-pcard.soldout{opacity:.6;cursor:not-allowed}
 .adm-pcard.soldout .adm-pcta{background:#f3f4f7;color:var(--muted,#6b7280)}
 .adm-soldout{color:#c62828}
+.adm-mini.adm-mini-warn{color:#b4121f;border-color:#f3c4c8}
+.adm-mini.adm-mini-warn:hover{background:#fde8ea}

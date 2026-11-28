@@ -50,7 +50,13 @@
 
   // Stale/expired session → tell the seller and send them to sign in again
   // (where a fresh token is issued), preserving the return page.
-  function reloginSoon() {
+  // `j` (optional) is the server reply or its error text. A FROZEN account is
+  // signed out straight away and sent to the sign-in page, which explains why.
+  function reloginSoon(j) {
+    if (j && (j.frozen || /account has been frozen/i.test(String(j.error || j)))) {
+      if (window.SELLER && SELLER.logout) SELLER.logout();
+      location.href = "login.html?frozen=1&next=seller-dashboard.html"; return;
+    }
     toast(T("sd.relogin"));
     setTimeout(function () { if (window.SELLER && SELLER.logout) SELLER.logout(); location.href = "login.html?next=seller-dashboard.html"; }, 1400);
   }
@@ -82,6 +88,34 @@
     ["sdShop", "sdShop2", "sdShop3", "sdWelcomeName"].forEach(function (id) { if ($(id)) $(id).textContent = shop; });
     ["sdEmail", "sdEmail2"].forEach(function (id) { if ($(id)) $(id).textContent = s.email || ""; });
     setAvatars(s.shopImage, initial);
+  }
+
+  // Rating stars + "Shop verified / unverified" badge (repainted whenever the
+  // server sends fresh details, e.g. after staff change the rating).
+  function paintShopStatus(s) {
+    var rating = Math.max(0, Math.min(5, Number(s.rating) || 0));
+    var verified = String(s.shopStatus) === "1" || s.shopStatus === 1 || s.shopStatus === "verified";
+    if ($("sdStars")) $("sdStars").innerHTML = stars(rating);
+    if ($("sdRnum")) $("sdRnum").textContent = rating.toFixed(1);
+    var badge = $("sdVerifyBadge"), vbtn = $("sdVerifyBtn");
+    if (!badge) return;
+    badge.className = "sd-badge " + (verified ? "sd-badge-ok" : "sd-badge-no");
+    badge.innerHTML = verified
+      ? '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><span data-i18n="sd.verified">Shop verified</span>'
+      : '<span data-i18n="sd.unverified">Shop unverified</span>';
+    if (window.I18N) I18N.apply(badge);
+    if (vbtn) vbtn.style.display = verified ? "none" : "";
+  }
+  // Fresh profile from the server (shop name, rating, verified, picture…):
+  // keep the saved sign-in up to date and repaint, so changes made by staff
+  // show on refresh without signing in again.
+  function applyProfile(p) {
+    if (!p || !session) return;
+    var before = JSON.stringify([session.shopName, session.name, session.email, session.phone, session.rating, session.shopStatus, session.shopImage]);
+    session = Object.assign({}, session, p, { token: session.token });
+    if (window.SELLER && SELLER.save) SELLER.save(session);
+    if (before === JSON.stringify([session.shopName, session.name, session.email, session.phone, session.rating, session.shopStatus, session.shopImage])) return;
+    paintIdentity(session); paintShopStatus(session);
   }
 
   // Downscale a chosen image to <=max px and return a compact JPEG data URL.
@@ -163,7 +197,7 @@
         var j = await r.json();
         if (!j.ok) {
           btn.disabled = false; btn.textContent = T("sd.save");
-          msg.hidden = false; msg.textContent = j.auth ? T("sd.relogin") : (j.error || "Couldn't save.");
+          if (j.frozen) return reloginSoon(j); msg.hidden = false; msg.textContent = j.auth ? T("sd.relogin") : (j.error || "Couldn't save.");
           return;
         }
         // merge the fresh fields into the saved session and repaint
@@ -218,7 +252,7 @@
         var r = await fetch(CONFIG.API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
           body: JSON.stringify(body) });
         var j = await r.json();
-        if (!j.ok) { btn.disabled = false; btn.textContent = T("sd.save"); return fail(j.auth ? T("sd.relogin") : (j.error || T("sd.pwwrong"))); }
+        if (!j.ok) { btn.disabled = false; btn.textContent = T("sd.save"); if (j.frozen) return reloginSoon(j); return fail(j.auth ? T("sd.relogin") : (j.error || T("sd.pwwrong"))); }
         close(); ok(T("sd.pwchanged"));
       } catch (x) { btn.disabled = false; btn.textContent = T("sd.save"); fail("Can't reach the server right now."); }
     });
@@ -299,7 +333,7 @@
           usdtOn: $("payUsdt").checked ? 1 : 0, usdtLink: $("payUsdtLink").value, usdtAddress: $("payUsdtAddr").value };
         var r = await fetch(CONFIG.API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(body) });
         var j = await r.json();
-        if (!j.ok) { btn.disabled = false; btn.textContent = T("sd.savebtn"); msg.hidden = false; msg.textContent = j.auth ? T("sd.relogin") : (j.error || "Couldn't save."); return; }
+        if (!j.ok) { btn.disabled = false; btn.textContent = T("sd.savebtn"); if (j.frozen) return reloginSoon(j); msg.hidden = false; msg.textContent = j.auth ? T("sd.relogin") : (j.error || "Couldn't save."); return; }
         close(); ok(T("sd.bankadded"));
       } catch (x) { btn.disabled = false; btn.textContent = T("sd.savebtn"); msg.hidden = false; msg.textContent = "Can't reach the server right now."; }
     });
@@ -394,12 +428,13 @@
     $("stSub").textContent = "$" + sub.toFixed(2);
     $("stProfit").textContent = "$" + prof.toFixed(2);
     $("stTotal").textContent = "$" + sub.toFixed(2);
-    // Products are paid from the wallet: show the balance and warn when short.
+    // Products are paid from the wallet. A short wallet doesn't block adding:
+    // the balance just goes below zero, and the note says by how much.
     var bal = wallet.data && wallet.data.balances, warn = $("stWarn"), add = $("stAdd");
     var have = bal ? Number(bal.walletMoney) || 0 : null, short = have != null && sub > have + 0.0001;
-    if ($("stWallet")) { $("stWallet").textContent = have == null ? "—" : money(have); $("stWallet").style.color = short ? "var(--no)" : ""; }
-    if (warn) { warn.hidden = !short; if (short) warn.textContent = T("sd.notenough").replace("{x}", money(sub - have)); }
-    if (add) add.disabled = short;
+    if ($("stWallet")) { $("stWallet").textContent = have == null ? "—" : money(have); $("stWallet").style.color = short ? "#b45309" : ""; }
+    if (warn) { warn.hidden = !short; if (short) warn.textContent = T("sd.notenough").replace("{x}", "−" + money(sub - have)); }
+    if (add) add.disabled = false;
   }
 
   function setQty(id, qty) { if (sel[id] == null) return; sel[id] = Math.max(1, Math.floor(Number(qty) || 1)); }
@@ -431,7 +466,7 @@
         body: JSON.stringify({ action: "sellerAddProducts", token: session.token, items: items }) });
       var j = await r.json();
       btns.forEach(function (b) { if (b) b.disabled = false; });
-      if (!j.ok) { if (j.auth) reloginSoon(); else toast(j.error || "Couldn't add."); return; }
+      if (!j.ok) { if (j.auth) reloginSoon(j); else toast(j.error || "Couldn't add."); return; }
       sel = {}; mine.loaded = false; renderStore(); loadMyIds(); renderSelPanel();
       ok(j.charged ? T("sd.charged").replace("{x}", money(j.charged)) : T("sd.addedmsg"));
       fetchWallet(false).then(function () { if (!$("viewWallet").hidden) renderWallet(); });
@@ -609,14 +644,14 @@
         mine.products = mine.products.filter(function (x) { return String(x.id) !== String(id); });
         if (p) delete myIds[p.productId];
         renderMy(); if (store.loaded) renderStore(); ok(T("sd.removed"));
-      } else if (j.auth) { reloginSoon(); }
+      } else if (j.auth) { reloginSoon(j); }
       else { b.disabled = false; toast(j.error || "Couldn't remove."); }
     } catch (x) { b.disabled = false; toast("Can't reach the server right now."); }
   }
 
   /* ------------------------------ Wallet / Money Withdraw ---------------- */
   var wallet = { data: null };
-  function money(n) { return "$" + (Number(n) || 0).toFixed(2); }
+  function money(n) { n = Number(n) || 0; return (n < -0.004 ? "−$" : "$") + Math.abs(n).toFixed(2); }   // negative wallet → "−$64.05"
   function fmtDate(iso) { var d = new Date(iso); return isNaN(d) ? "" : IST_DATE.format(d); }   // IST, e.g. 27/11/2026
   function txTypeLabel(t) { return t === "deposit" ? T("sd.deposit") : t === "withdraw" ? T("sd.withdraw2") : t === "guarantee" ? T("sd.guaranteet") : t === "purchase" ? T("sd.purchase") : t === "earning" ? T("sd.earning") : t; }
 
@@ -638,8 +673,8 @@
       var r = await fetch(CONFIG.API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify({ action: "sellerWallet", token: session.token }) });
       var j = await r.json();
-      if (j.ok) { wallet.data = j; paintWalletStats(j.balances); return j; }
-      if (j.auth && interactive) reloginSoon();
+      if (j.ok) { wallet.data = j; paintWalletStats(j.balances); applyProfile(j.seller); return j; }
+      if (j.auth && (interactive || j.frozen)) reloginSoon(j);
     } catch (e) {}
     return null;
   }
@@ -739,7 +774,7 @@
         if (newImage) body.voucher = newImage;
         var r = await fetch(CONFIG.API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(body) });
         var j = await r.json();
-        if (!j.ok) { btn.disabled = false; btn.textContent = T("sd.confirm"); if (j.auth) reloginSoon(); else { msg.hidden = false; msg.textContent = j.error || "Couldn't submit."; } return; }
+        if (!j.ok) { btn.disabled = false; btn.textContent = T("sd.confirm"); if (j.auth) reloginSoon(j); else { msg.hidden = false; msg.textContent = j.error || "Couldn't submit."; } return; }
         close(); ok(T("sd.reqsent")); await ensureWallet();
       } catch (x) { btn.disabled = false; btn.textContent = T("sd.confirm"); msg.hidden = false; msg.textContent = "Can't reach the server right now."; }
     });
@@ -806,7 +841,7 @@
         var r = await fetch(CONFIG.API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
           body: JSON.stringify({ action: "sellerWithdraw", token: session.token, amount: amt, method: method, note: note, operaType: opera }) });
         var j = await r.json();
-        if (!j.ok) { btn.disabled = false; btn.textContent = T("sd.send"); if (j.auth) reloginSoon(); else fail(j.error || "Couldn't submit."); return; }
+        if (!j.ok) { btn.disabled = false; btn.textContent = T("sd.send"); if (j.auth) reloginSoon(j); else fail(j.error || "Couldn't submit."); return; }
         close(); ok(T("sd.reqsent")); await ensureWallet();
       } catch (x) { btn.disabled = false; btn.textContent = T("sd.send"); fail("Can't reach the server right now."); }
     });
@@ -824,7 +859,7 @@
     orders.busy = chatPost({ action: "sellerOrders" }).then(function (j) {
       orders.busy = null;
       if (j && j.ok) { orders.list = j.orders || []; paintOrderStats(); }
-      else if (j && j.auth) reloginSoon();
+      else if (j && j.auth) reloginSoon(j);
       return orders.list;
     }, function () { orders.busy = null; return orders.list; });
     return orders.busy;
@@ -1068,25 +1103,12 @@
     session = (window.SELLER && SELLER.current && SELLER.current()) || null;
     if (!session) { location.href = "login.html?next=seller-dashboard.html"; return; }
 
-    var rating = Math.max(0, Math.min(5, Number(session.rating) || 0));
-    var verified = String(session.shopStatus) === "1" || session.shopStatus === 1 || session.shopStatus === "verified";
-
     paintIdentity(session);
     // "View your shop" opens this seller's public store page.
     var vs = document.querySelector('.sd-nav a [data-i18n="sd.viewshop"]');
     if (vs && session.id != null) vs.parentNode.href = "shop.html?id=" + encodeURIComponent(session.id);
-    $("sdStars").innerHTML = stars(rating);
-    $("sdRnum").textContent = rating.toFixed(1);
-
-    var badge = $("sdVerifyBadge"), vbtn = $("sdVerifyBtn");
-    if (verified) {
-      badge.className = "sd-badge sd-badge-ok";
-      badge.innerHTML = '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><span data-i18n="sd.verified">Shop verified</span>';
-      if (window.I18N) I18N.apply(badge);
-      if (vbtn) vbtn.style.display = "none";
-    } else if (vbtn) {
-      vbtn.addEventListener("click", function () { toast(T("sd.verifymsg")); });
-    }
+    paintShopStatus(session);
+    if ($("sdVerifyBtn")) $("sdVerifyBtn").addEventListener("click", function () { toast(T("sd.verifymsg")); });
 
     var bars = $("sdBars");
     if (bars) { var h = ""; for (var i = 0; i < 7; i++) h += '<div class="sd-bar" style="height:0"></div>'; bars.innerHTML = h; }

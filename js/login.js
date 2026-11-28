@@ -13,6 +13,8 @@ window.SELLERLOGIN = (function () {
   function init() {
     if (SELLER.current()) { location.href = "seller-dashboard.html"; return; }
     var next = new URLSearchParams(location.search).get("next") || "seller-dashboard.html";
+    // Sent here because the account was frozen while signed in.
+    if (new URLSearchParams(location.search).get("frozen")) msg("Your account has been frozen. Please contact support.", "err");
 
     document.getElementById("authForm").addEventListener("submit", async function (e) {
       e.preventDefault();
