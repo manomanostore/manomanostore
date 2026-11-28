@@ -67,7 +67,7 @@ var SHEETS = {
   sellers:    { name: "Sellers",    headers: ["id","name","email","phone","status","shopName","shop_status","staff_code","certType","certFront","certBack","shopImageURL","invite","rating","passwordHash","createdAt","updatedAt","tokenHash","tokenExpires","passwordHashPhone","frozen","frozenAt","txPasswordHash"],
                 textCols: ["phone","email","passwordHash","staff_code","tokenHash","passwordHashPhone","txPasswordHash"] },
   orders:     { name: "Orders",     headers: ["id","userId","identifier","itemsJson","total","status","createdAt",
-                                              "seller_id","customer_name","customer_phone","address","note","created_by","updatedAt"],
+                                              "seller_id","customer_name","customer_phone","address","note","created_by","updatedAt","paid_amount","paidAt"],
                 textCols: ["identifier","customer_phone"] },
   categories: { name: "Categories", headers: ["id","cat_name","seller_profit","cat_img_url","cat_order"] },
   products:   { name: "Products",   headers: ["id","name","cat_id","price","oldPrice","seller_profit","rating","quanitiy","badge","desc","imageUrl_json","status","createdAt","updatedAt"] },
@@ -449,6 +449,21 @@ function registerSeller(b) {
 // the same PIN gives a different value for every seller. Never sent back out.
 function validTxHash(h) { return /^[0-9a-f]{64}$/.test(String(h || "")); }
 function txPasswordStore(sellerId, clientHash) { return sha256(String(clientHash) + "|sellertx|" + sellerId); }
+// Check a seller's transaction password. 5 wrong tries lock it for 15 minutes
+// (a 6-digit PIN must not be guessable by trying them all). "" when correct,
+// else the error object to return.
+var TXPW_MAX_FAILS = 5, TXPW_LOCK_SECONDS = 15 * 60;
+function checkTxPassword(seller, clientHash) {
+  if (!String(seller.txPasswordHash || "")) return { ok: false, txpw: true, error: "You haven't set a transaction password yet. Please contact support." };
+  var cache = CacheService.getScriptCache(), ck = "txfail_" + seller.id, fails = Number(cache.get(ck)) || 0;
+  if (fails >= TXPW_MAX_FAILS) return { ok: false, txpw: true, locked: true, error: "Too many wrong attempts. Please try again in 15 minutes." };
+  if (validTxHash(clientHash) && txPasswordStore(seller.id, clientHash) === String(seller.txPasswordHash)) { cache.remove(ck); return ""; }
+  fails++; cache.put(ck, String(fails), TXPW_LOCK_SECONDS);
+  var left = TXPW_MAX_FAILS - fails;
+  return { ok: false, txpw: true, locked: left <= 0, error: left > 0
+    ? "Incorrect transaction password. " + left + " attempt" + (left === 1 ? "" : "s") + " left."
+    : "Too many wrong attempts. Please try again in 15 minutes." };
+}
 
 // Seller sign-in against the SAME Sellers sheet used at registration. They can
 // only sign in once a staff member flips status to 1 (verified).
@@ -765,9 +780,13 @@ function istNow() { return Utilities.formatDate(new Date(), "Asia/Kolkata", "yyy
 function round2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
 
 function sellerBalances(sellerId) {
-  var deposits = 0, withdraws = 0, guaranteeAdds = 0;
+  var deposits = 0, withdraws = 0, guaranteeAdds = 0, pendingWithdraw = 0;
   readRows("transactions").forEach(function (t) {
-    if (String(t.seller_id) !== String(sellerId) || String(t.status) !== "approved") return;
+    if (String(t.seller_id) !== String(sellerId)) return;
+    // Withdrawal requests still waiting for approval are reserved, so the
+    // seller can't request the same money twice.
+    if (String(t.type) === "withdraw" && String(t.status || "pending") === "pending") { pendingWithdraw += Number(t.amount) || 0; return; }
+    if (String(t.status) !== "approved") return;
     var amt = Number(t.amount) || 0, ty = String(t.type);
     if (ty === "deposit") deposits += amt;
     else if (ty === "withdraw") withdraws += amt;
@@ -779,13 +798,20 @@ function sellerBalances(sellerId) {
   // Delivered orders: their amount moves out of the pending balance and into the
   // wallet together with the seller's profit on them.
   var dv = sellerDelivered(sellerId), deliveredEarnings = dv.earnings, deliveredProfit = dv.profit;
+  var orderPaid = sellerOrderPaid(sellerId);   // paid by the seller when moving orders to Processing
+  var walletMoney = round2(deposits - withdraws + deliveredEarnings + deliveredProfit - orderPaid);
+  var guaranteeMoney = round2(guaranteeBase + guaranteeAdds);
   return {
-    walletMoney: round2(deposits - withdraws + deliveredEarnings + deliveredProfit),
+    walletMoney: walletMoney,
+    pendingWithdraw: round2(pendingWithdraw),
+    // What can still be requested: wallet − guarantee − pending withdrawal requests.
+    withdrawable: Math.max(0, round2(walletMoney - guaranteeMoney - pendingWithdraw)),
     pendingBalance: round2(sellerProductsValue(sellerId)),   // value of the units still in stock
-    guaranteeMoney: round2(guaranteeBase + guaranteeAdds),
+    guaranteeMoney: guaranteeMoney,
     totalVisitors: totalVisitors,
     totalProfit: round2(deliveredProfit),
-    totalEarnings: round2(deposits - withdraws + deliveredEarnings),
+    totalEarnings: round2(deposits - withdraws + deliveredEarnings - orderPaid),
+    orderPaid: round2(orderPaid),
     productCount: readRows("sellerproducts").filter(function (r) { return r.id !== "" && String(r.seller_id) === String(sellerId); }).length
   };
 }
@@ -800,6 +826,39 @@ function sellerDelivered(sellerId) {
     (r.items || []).forEach(function (it) { profit += (Number(it.profit) || 0) * Math.max(1, Math.floor(Number(it.qty) || 1)); });
   });
   return { earnings: round2(earnings), profit: round2(profit) };
+}
+
+// Order payments: when a seller moves an order to Processing, the order amount
+// is taken from their wallet (stored on the order as paid_amount). It counts
+// while the order is active — Processing, On the way or Delivered. Cancelled
+// (or moved back to Pending by staff) → not counted, i.e. refunded. Delivered
+// still adds amount + profit as before, so the seller nets the profit.
+function orderPaidActive(o) {
+  var st = orderStatus(o.status);
+  return Number(o.paid_amount) > 0 && st !== "pending" && st !== "cancelled";
+}
+function sellerOrderPaid(sellerId) {
+  var n = 0;
+  readRows("orders").forEach(function (o) { if (o.id !== "" && String(o.seller_id) === String(sellerId) && orderPaidActive(o)) n += Number(o.paid_amount) || 0; });
+  return round2(n);
+}
+// Wallet history entries for those payments (read-only, built from Orders).
+function orderPayTxs(sellerId, nameOf) {
+  var out = [];
+  readRows("orders").forEach(function (o) {
+    if (o.id === "" || !orderPaidActive(o)) return;
+    if (sellerId != null ? String(o.seller_id) !== String(sellerId) : !(nameOf && nameOf[String(o.seller_id)])) return;
+    var r = orderRec(o);
+    var what = (r.items || []).map(function (it) { return (it.name || "Product") + " ×" + Math.max(1, Math.floor(Number(it.qty) || 1)); }).join(", ");
+    var key = /^ORP\d{13}$/.test(r.identifier) ? r.identifier : "#" + r.id;
+    var note = "Order " + key + " — " + what + " · paid to process";
+    var tx = { id: "P" + r.id, type: "orderpay", method: "order", amount: round2(o.paid_amount), currency: "$",
+               account: "", voucher: "", status: "approved", note: note.length > 300 ? note.slice(0, 297) + "…" : note,
+               createdAt: o.paidAt || o.updatedAt || o.createdAt, orderId: r.id, auto: true };
+    if (nameOf) { tx.sellerId = Number(o.seller_id) || o.seller_id; tx.sellerName = nameOf[String(o.seller_id)] || ("#" + o.seller_id); }
+    out.push(tx);
+  });
+  return out;
 }
 
 // Wallet history entries for DELIVERED orders — the money each delivery added to
@@ -851,7 +910,7 @@ function sellerWallet(b) {
   try {
     var me = requireSeller(b.token);
     var txs = readRows("transactions").filter(function (r) { return r.id !== "" && String(r.seller_id) === String(me.id) && String(r.type) !== "purchase"; }).map(txPublic).reverse();
-    txs = txs.concat(deliveredTxs(me.id)).sort(byDateDesc);   // + money added by delivered orders
+    txs = txs.concat(deliveredTxs(me.id), orderPayTxs(me.id)).sort(byDateDesc);   // + delivered earnings − order payments
     var prof = publicSeller(me, ""); delete prof.token;   // current shop details (rating, verified…) for the panel
     return { ok: true, balances: sellerBalances(me.id), depositAddress: USDT_ADDRESS, transactions: txs, seller: prof };
   } catch (err) { return authErr(err); }
@@ -960,12 +1019,13 @@ function sellerWithdraw(b) {
     var me = requireSeller(b.token);
     var amount = Number(b.amount) || 0;
     if (!(amount > 0)) return { ok: false, error: "Enter a valid amount." };
-    // Guarantee money is locked: a seller can only request a withdrawal while
-    // their wallet money is ABOVE their guarantee money. The amount itself is in
-    // ₹ (like a deposit) — the admin converts it to USD at approval, and the USD
-    // cap is enforced then (see adminUpdateTx).
-    var bal = sellerBalances(me.id), available = round2(bal.walletMoney - bal.guaranteeMoney);
-    if (available <= 0) return { ok: false, error: "Your wallet money must be above your guarantee money to withdraw." };
+    // Guarantee money is locked and pending requests are reserved: the amount
+    // (in $, like the wallet) can't be more than wallet − guarantee − pending
+    // withdrawals. Checked again when an admin approves it (adminUpdateTx).
+    var bal = sellerBalances(me.id), available = bal.withdrawable;
+    if (round2(bal.walletMoney - bal.guaranteeMoney) <= 0) return { ok: false, error: "Your wallet money must be above your guarantee money to withdraw." };
+    if (available <= 0) return { ok: false, error: "You have no withdrawable money left — your pending withdrawal requests already cover it." };
+    if (round2(amount) > available) return { ok: false, error: "You can withdraw up to $" + available.toFixed(2) + " only." };
     var method = (b.method === "bank" ? "bank" : "usdt");
     // Payout account: use what was sent, else fall back to the seller's saved
     // payment details (Payment Settings → bank_accounts) so staff know where to pay.
@@ -973,9 +1033,11 @@ function sellerWithdraw(b) {
     if (!account) return { ok: false, error: method === "bank"
       ? "No bank account added yet. Add your bank account before sending a withdrawal request."
       : "No USDT address added yet. Add your USDT address before sending a withdrawal request." };
+    var pinErr = checkTxPassword(me, b.txPasswordHash);   // a withdrawal needs the transaction password
+    if (pinErr) return pinErr;
     var now = new Date().toISOString(), sh = sheet("transactions");
     appendNamed("transactions", { id: nextId(sh), seller_id: me.id, type: "withdraw", method: method,
-      amount: round2(amount), currency: CURRENCY_SYMBOL, account: account, voucher: "", status: "pending", note: String(b.note || "").slice(0, 300), createdAt: now, updatedAt: now });
+      amount: round2(amount), currency: "$", account: account, voucher: "", status: "pending", note: String(b.note || "").slice(0, 300), createdAt: now, updatedAt: now });
     return { ok: true, message: "Your withdrawal request has been submitted." };
   } catch (err) { return authErr(err); }
 }
@@ -1008,9 +1070,10 @@ function adminWallet(meData) {
   var sc = walletScope(meData);
   var txs = readRows("transactions").filter(function (r) { return r.id !== "" && sc.allowed[String(r.seller_id)] && String(r.type) !== "purchase"; }).map(function (r) {
     var pub = txPublic(r); pub.sellerId = Number(r.seller_id) || r.seller_id; pub.sellerName = sc.nameOf[String(r.seller_id)] || ("#" + r.seller_id); return pub;
-  }).reverse().concat(deliveredTxs(null, sc.nameOf)).sort(byDateDesc);
+  }).reverse().concat(deliveredTxs(null, sc.nameOf), orderPayTxs(null, sc.nameOf)).sort(byDateDesc);
   var rows = sc.sellers.map(function (s) { var bal = sellerBalances(s.id);
-    return { id: s.id, shopName: s.shopName, name: s.name, email: s.email, guaranteeMoney: bal.guaranteeMoney, walletMoney: bal.walletMoney, pendingBalance: bal.pendingBalance, totalVisitors: bal.totalVisitors }; });
+    return { id: s.id, shopName: s.shopName, name: s.name, email: s.email, guaranteeMoney: bal.guaranteeMoney, walletMoney: bal.walletMoney, pendingBalance: bal.pendingBalance, totalVisitors: bal.totalVisitors,
+             pendingWithdraw: bal.pendingWithdraw, withdrawable: bal.withdrawable }; });
   return { transactions: txs, sellers: rows, depositAddress: USDT_ADDRESS };
 }
 
@@ -1079,9 +1142,10 @@ function adminAddDeposit(p, meData) {
   var method = (p.method === "bank" ? "bank" : "usdt"), account = String(p.account || "").trim().slice(0, 200), currency = CURRENCY_SYMBOL;
   var note = String(p.note || "").trim().slice(0, 300);
   if (type === "withdraw") {
-    var bal = sellerBalances(sid), avail = round2(bal.walletMoney - bal.guaranteeMoney);
-    if (avail <= 0) return { ok: false, error: "This seller has no withdrawable money (wallet $" + bal.walletMoney.toFixed(2) + " − guarantee $" + bal.guaranteeMoney.toFixed(2) + ")." };
-    if (round2(amount) > avail) return { ok: false, error: "Only $" + avail.toFixed(2) + " can be withdrawn (wallet $" + bal.walletMoney.toFixed(2) + " − guarantee $" + bal.guaranteeMoney.toFixed(2) + ")." };
+    var bal = sellerBalances(sid), avail = bal.withdrawable;
+    var why = "wallet $" + bal.walletMoney.toFixed(2) + " − guarantee $" + bal.guaranteeMoney.toFixed(2) + (bal.pendingWithdraw > 0 ? " − pending $" + bal.pendingWithdraw.toFixed(2) : "");
+    if (avail <= 0) return { ok: false, error: "This seller has no withdrawable money (" + why + ")." };
+    if (round2(amount) > avail) return { ok: false, error: "Only $" + avail.toFixed(2) + " can be withdrawn (" + why + ")." };
     if (!account) account = sellerPayoutAccount(sid, method);
     if (!account) return { ok: false, error: method === "bank"
       ? "This seller has no bank account yet. Add their bank account first."
@@ -1399,9 +1463,10 @@ function sellerOrders(b) {
   } catch (err) { return authErr(err); }
 }
 
-// A seller moves one of their OWN orders from Pending to Processing. Every
-// other step (On the way, Delivered — which credits the wallet — Cancelled) is
-// done by staff/admin.
+// A seller moves one of their OWN orders from Pending to Processing, paying the
+// order amount from their wallet (see orderPaidActive). Every other step (On
+// the way, Delivered — which credits amount + profit — Cancelled) is done by
+// staff/admin.
 function sellerOrderStatus(b) {
   try {
     var me = requireSeller(b.token);
@@ -1409,10 +1474,19 @@ function sellerOrderStatus(b) {
     var row = readRows("orders").filter(function (o) { return o.id !== "" && String(o.id) === String(b.id) && String(o.seller_id) === String(me.id); })[0];
     if (!row) return { ok: false, error: "Order not found." };
     if (orderStatus(row.status) !== "pending") return { ok: false, error: "Only a pending order can be moved to Processing." };
-    var res = saveRecord("orders", { id: row.id, status: "processing" }, function () { return ""; });
+    var pinErr = checkTxPassword(me, b.txPasswordHash);   // the payment needs the transaction password
+    if (pinErr) return pinErr;
+    // The order amount is paid from the wallet — it must cover it.
+    var amount = round2(orderRec(row).total), bal = sellerBalances(me.id);
+    if (!(amount > 0)) return { ok: false, error: "This order has no amount to pay." };
+    if (bal.walletMoney < amount)
+      return { ok: false, insufficient: true, error: "Insufficient wallet balance: this order needs $" + amount.toFixed(2) + " and your wallet has $" + bal.walletMoney.toFixed(2) + ". Please recharge your wallet." };
+    ensureColumns("orders", ["paid_amount", "paidAt"]);
+    var now = istNow();
+    var res = saveRecord("orders", { id: row.id, status: "processing", paid_amount: amount, paidAt: now }, function () { return ""; });
     if (!res.ok) return res;
     var r = orderRec(res.record); delete r.userId; delete r.createdBy;
-    return { ok: true, order: r };
+    return { ok: true, order: r, paid: amount, balances: sellerBalances(me.id) };
   } catch (err) { return authErr(err); }
 }
 

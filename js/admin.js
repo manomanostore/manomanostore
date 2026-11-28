@@ -1249,14 +1249,15 @@ window.ADMIN = (function () {
     function dt(iso) { return fmtDateTimeInline(iso); }
     function kindOf(s) { return s === "approved" ? "verified" : s === "rejected" ? "blocked" : "pending"; }
     function txRow(t) {
-      var auto = t.type === "earning";   // money a delivered order added (computed, not editable)
-      var actions = auto ? '<span class="adm-cell-sub">Auto · order delivered</span>' : can("updateTx")
+      var auto = t.type === "earning" || t.type === "orderpay";   // computed from orders, not editable
+      var pay = t.type === "orderpay";   // seller paid the order amount when moving it to Processing
+      var actions = auto ? '<span class="adm-cell-sub">'+(pay ? 'Auto · order processing' : 'Auto · order delivered')+'</span>' : can("updateTx")
         ? '<button type="button" class="adm-icon-btn" data-editamt="'+esc(t.id)+'" data-amt="'+esc(t.amount)+'" data-cur="'+esc(t.currency || '')+'" data-type="'+esc(t.type || '')+'" data-status="'+esc(t.status || 'pending')+'" title="Edit transaction" aria-label="Edit transaction">'+svg("edit")+'</button>'
         : '<span class="adm-cell-sub">'+(t.note ? esc(t.note) : (t.status === "pending" ? "Pending review" : "—"))+'</span>';
       return '<tr>'+
         '<td><div class="adm-cell-main">'+esc(t.sellerName)+'</div><div class="adm-cell-sub">#'+esc(t.id)+' · '+esc(dt(t.createdAt))+'</div></td>'+
-        '<td>'+esc(auto ? "Order delivered" : cap(t.type))+(auto && t.note ? '<div class="adm-cell-sub adm-clip" title="'+esc(t.note)+'">'+esc(t.note)+'</div>' : '')+'</td>'+
-        '<td><strong'+(auto ? ' class="adm-profit"' : '')+'>'+(auto ? '+' : '')+esc(t.currency || '$')+Number(t.amount).toFixed(2)+'</strong>'+(t.account ? '<div class="adm-cell-sub">'+esc(t.account)+'</div>' : '')+'</td>'+
+        '<td>'+esc(pay ? "Order payment" : auto ? "Order delivered" : cap(t.type))+(auto && t.note ? '<div class="adm-cell-sub adm-clip" title="'+esc(t.note)+'">'+esc(t.note)+'</div>' : '')+'</td>'+
+        '<td><strong'+(pay ? ' style="color:#b4121f"' : auto ? ' class="adm-profit"' : '')+'>'+(pay ? '−' : auto ? '+' : '')+esc(t.currency || '$')+Number(t.amount).toFixed(2)+'</strong>'+(t.account ? '<div class="adm-cell-sub">'+esc(t.account)+'</div>' : '')+'</td>'+
         '<td>'+esc((t.method || '—').toUpperCase())+'</td>'+
         '<td>'+pill(t.status, kindOf(t.status))+'</td>'+
         '<td>'+(t.voucher ? '<a class="adm-link" target="_blank" rel="noopener" href="'+esc(t.voucher)+'">View</a>' : '<span class="adm-cell-sub">—</span>')+'</td>'+
@@ -1266,7 +1267,7 @@ window.ADMIN = (function () {
       var nm = esc(s.shopName || s.name || '');
       var btns = [];
       if (can("addTx")) btns.push('<button type="button" class="btn btn-primary adm-mini" data-dep="'+esc(s.id)+'" data-name="'+nm+'">Add deposit</button>');
-      if (can("addTx")) btns.push('<button type="button" class="btn btn-ghost adm-mini" data-wd="'+esc(s.id)+'" data-name="'+nm+'" data-wallet="'+esc(s.walletMoney)+'" data-guar-amt="'+esc(s.guaranteeMoney)+'">Add withdrawal</button>');
+      if (can("addTx")) btns.push('<button type="button" class="btn btn-ghost adm-mini" data-wd="'+esc(s.id)+'" data-name="'+nm+'" data-wallet="'+esc(s.walletMoney)+'" data-guar-amt="'+esc(s.guaranteeMoney)+'" data-pend="'+esc(s.pendingWithdraw || 0)+'">Add withdrawal</button>');
       if (can("setGuarantee")) btns.push('<button type="button" class="btn btn-ghost adm-mini" data-guar="'+esc(s.id)+'" data-name="'+nm+'" data-amt="'+esc(s.guaranteeMoney)+'" data-vis="'+esc(s.totalVisitors || 0)+'">Set guarantee &amp; Visitors</button>');
       var act = btns.length ? '<div class="adm-actions">'+btns.join("")+'</div>' : '<span class="adm-cell-sub">—</span>';
       return '<tr>'+
@@ -1339,7 +1340,7 @@ window.ADMIN = (function () {
       } else if (b.dataset.dep) {
         depositForm(b.dataset.dep, b.dataset.name);
       } else if (b.dataset.wd) {
-        withdrawForm(b.dataset.wd, b.dataset.name, Number(b.dataset.wallet) || 0, Number(b.dataset.guarAmt) || 0);
+        withdrawForm(b.dataset.wd, b.dataset.name, Number(b.dataset.wallet) || 0, Number(b.dataset.guarAmt) || 0, Number(b.dataset.pend) || 0);
       }
     };
   }
@@ -1456,8 +1457,9 @@ window.ADMIN = (function () {
 
   // Withdrawal request on a seller's behalf (USD, up to wallet − guarantee).
   // Created Pending: a manager/admin approves it before it debits the wallet.
-  function withdrawForm(id, name, wallet, guar) {
-    var avail = Math.max(0, Math.round((wallet - guar) * 100) / 100);
+  function withdrawForm(id, name, wallet, guar, pend) {
+    pend = pend || 0;
+    var avail = Math.max(0, Math.round((wallet - guar - pend) * 100) / 100);   // pending requests are reserved
     modal("Add withdrawal — " + name,
       '<div class="adm-kvs" style="margin-bottom:14px;grid-template-columns:repeat(3,1fr)">'+
         '<div class="adm-kv"><span>Wallet balance</span><b>'+esc(money(wallet))+'</b></div>'+

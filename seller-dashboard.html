@@ -87,7 +87,20 @@
   .sd-ostedit{width:26px;height:26px;display:inline-grid;place-items:center;border:1px solid var(--line);border-radius:8px;background:#fff;color:#5b6478;cursor:pointer;padding:0}
   .sd-ostedit:hover{border-color:var(--blue,#2f6df6);color:var(--blue,#2f6df6);background:#f3f7ff}
   .sd-ostedit svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
-  .sd-oskey{display:flex;justify-content:space-between;gap:12px;padding:10px 12px;margin-bottom:14px;border-radius:10px;background:#f6f8fc;font-size:13px}
+  .sd-oskey{display:flex;flex-direction:column;gap:7px;padding:10px 12px;margin-bottom:14px;border-radius:10px;background:#f6f8fc;font-size:13px}
+  .sd-oskey>div{display:flex;justify-content:space-between;gap:12px}
+  .sd-modal.sd-pinmodal{z-index:1300;background:rgba(14,20,40,.35)}
+  .sd-pinic{width:52px;height:52px;margin:2px auto 10px;border-radius:50%;display:grid;place-items:center;background:#eef3ff;color:var(--blue,#2f6df6)}
+  .sd-pinic svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .sd-pinsub{margin:0 0 14px;text-align:center;font-size:13px;color:var(--muted);line-height:1.45}
+  .sd-pinin{display:block;width:100%;height:52px;border:1px solid var(--line);border-radius:12px;background:#fbfcfe;text-align:center;
+    font-size:24px;letter-spacing:.6em;padding-left:.6em;font-variant-numeric:tabular-nums}
+  .sd-pinin:focus{outline:none;border-color:var(--blue,#2f6df6);background:#fff;box-shadow:0 0 0 3px rgba(47,109,246,.12)}
+  .sd-pinin::placeholder{color:#c3cad8}
+  .sd-pinerr{margin:10px 0 0;text-align:center;color:#e23b4e;font-size:12.5px;font-weight:700}
+  .sd-pinerr[hidden]{display:none}
+  .sd-oskey .sd-osamt{color:#e23b4e;font-family:inherit}
+  .sd-oskey #osWal{font-family:inherit}
   .sd-oskey span{color:var(--muted)}.sd-oskey b{font-family:ui-monospace,Menlo,monospace}
   .sd-oshint{margin:0;font-size:12.5px;color:var(--muted);line-height:1.45}
   .sd-ost.st-delivered{background:#e7f7ee;color:#12a150}.sd-ost.st-cancelled{background:#fdecee;color:#e23b4e}
@@ -400,6 +413,8 @@
   .sd-selwarn[hidden]{display:none}
   .sd-dfoot-note{align-items:center;flex-wrap:wrap}
   .sd-dbody.sd-wdbody{padding-bottom:10px}
+  .sd-wbalrow[hidden]{display:none}
+  .sd-field input.sd-invalid,.sd-field input.sd-invalid:focus{border-color:#e23b4e !important;background:#fff7f8;box-shadow:0 0 0 3px rgba(226,59,78,.12)}
   .sd-wdbody #wdForm .sd-field:last-child{margin-bottom:0}
   .sd-wdbody #wdNote{min-height:76px}
   .sd-dfoot.sd-wdfoot{border-top:0;padding-top:4px}
@@ -928,12 +943,12 @@
 <div class="sd-toast" id="sdToast"></div>
 
 <script src="js/config.js?v=20261127zi"></script>
-<script src="js/i18n.js?v=20261129i"></script>
+<script src="js/i18n.js?v=20261129m"></script>
 <script src="js/visit.js?v=20261128zf"></script>
 <script src="js/ui.js?v=20261129c"></script>
 <script src="js/auth.js?v=20261127zi"></script>
 <script src="js/login.js?v=20261129a"></script>
 <script src="js/chat.js?v=20261128v"></script>
-<script src="js/seller-dashboard.js?v=20261129m"></script>
+<script src="js/seller-dashboard.js?v=20261129s"></script>
 </body>
 </html>

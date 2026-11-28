@@ -655,7 +655,7 @@
   var wallet = { data: null };
   function money(n) { n = Number(n) || 0; return (n < -0.004 ? "−$" : "$") + Math.abs(n).toFixed(2); }   // negative wallet → "−$64.05"
   function fmtDate(iso) { var d = new Date(iso); return isNaN(d) ? "" : IST_DATE.format(d); }   // IST, e.g. 27/11/2026
-  function txTypeLabel(t) { return t === "deposit" ? T("sd.deposit") : t === "withdraw" ? T("sd.withdraw2") : t === "guarantee" ? T("sd.guaranteet") : t === "purchase" ? T("sd.purchase") : t === "earning" ? T("sd.earning") : t; }
+  function txTypeLabel(t) { return t === "deposit" ? T("sd.deposit") : t === "withdraw" ? T("sd.withdraw2") : t === "guarantee" ? T("sd.guaranteet") : t === "purchase" ? T("sd.purchase") : t === "earning" ? T("sd.earning") : t === "orderpay" ? T("sd.orderpay") : t; }
 
   function paintWalletStats(bal) {
     if (!bal) return;
@@ -706,11 +706,11 @@
     $("wlHist").innerHTML = '<div class="sd-tablewrap"><table class="sd-table"><thead><tr>' +
       '<th>' + esc(T("sd.date")) + '</th><th>' + esc(T("sd.amount")) + '</th><th>' + esc(T("sd.type")) + '</th><th>' + esc(T("sd.method")) + '</th><th>' + esc(T("sd.status")) + '</th>' +
       '</tr></thead><tbody>' + txs.map(function (t) {
-        var wd = t.type === "withdraw" || t.type === "purchase";   // money out of the wallet
+        var wd = t.type === "withdraw" || t.type === "purchase" || t.type === "orderpay";   // money out of the wallet
         return '<tr>' +
           '<td>' + istDateTime(t.createdAt) + '</td>' +
           '<td style="font-weight:800" class="sd-txamt ' + (wd ? 'wd' : 'dep') + '">' + (wd ? '−' : '+') + esc(t.currency || '$') + Number(t.amount).toFixed(2) + '</td>' +
-          '<td>' + esc(txTypeLabel(t.type)) + ((t.type === "purchase" || t.type === "earning") && t.note ? '<small class="sd-txsub" title="' + esc(t.note) + '">' + esc(t.note) + "</small>" : "") + '</td>' +
+          '<td>' + esc(txTypeLabel(t.type)) + ((t.type === "purchase" || t.type === "earning" || t.type === "orderpay") && t.note ? '<small class="sd-txsub" title="' + esc(t.note) + '">' + esc(t.note) + "</small>" : "") + '</td>' +
           '<td>' + esc(t.method ? t.method.toUpperCase() : '—') + '</td>' +
           '<td><span class="sd-txpill ' + esc(t.status) + '">' + esc(T("sd." + t.status)) + '</span></td>' +
           '</tr>';
@@ -789,8 +789,9 @@
   // and a notice — the form and Send button stay disabled.
   function openWithdraw() {
     var bal = (wallet.data && wallet.data.balances) || {};
-    var walletMoney = Number(bal.walletMoney) || 0, guarantee = Number(bal.guaranteeMoney) || 0;
-    var available = Math.max(0, Math.round((walletMoney - guarantee) * 100) / 100);
+    var walletMoney = Number(bal.walletMoney) || 0, guarantee = Number(bal.guaranteeMoney) || 0, pendingWd = Number(bal.pendingWithdraw) || 0;
+    // Withdrawable = wallet − guarantee − withdrawal requests still pending.
+    var available = Math.max(0, Math.round((walletMoney - guarantee - pendingWd) * 100) / 100);
     var root = document.createElement("div"); root.className = "sd-modal";
     root.innerHTML = '<div class="sd-dialog" style="width:430px" role="dialog" aria-modal="true">' +
       '<div class="sd-dhead"><h3>' + esc(T("sd.withdrawtitle")) + '</h3><button type="button" class="sd-dclose" id="wdX" aria-label="Close">&times;</button></div>' +
@@ -799,12 +800,13 @@
         '<div class="sd-wdblock" id="wdBlock" hidden></div>' +
         '<div class="sd-wbalrow"><span>' + esc(T("sd.walletbalance")) + ' :</span> <b id="wdWallet">$' + walletMoney.toFixed(2) + '</b></div>' +
         '<div class="sd-wbalrow"><span>' + esc(T("sd.guaranteebalance")) + ' :</span> <b id="wdGuar">$' + guarantee.toFixed(2) + '</b></div>' +
+        '<div class="sd-wbalrow" id="wdPendRow"' + (pendingWd > 0 ? '' : ' hidden') + '><span>' + esc(T("sd.pendingwd")) + ' :</span> <b id="wdPend">$' + pendingWd.toFixed(2) + '</b></div>' +
         '<div class="sd-wbalrow last"><span>' + esc(T("sd.withdrawable")) + ' :</span> <b id="wdAvail">$' + available.toFixed(2) + '</b></div>' +
         '<div id="wdForm">' +
         '<div class="sd-field"><label>' + esc(T("sd.amount")) + ' <span class="sd-req">*</span></label><input id="wdAmt" type="number" min="1" step="0.01" placeholder="0.00"></div>' +
         '<div class="sd-field"><label>' + esc(T("sd.withdrawtype")) + '</label><select id="wdMethod" class="sd-select" style="width:100%"><option value="bank">' + esc(T("sd.bank")) + '</option><option value="usdt">' + esc(T("sd.usdt")) + '</option></select></div>' +
         '<div class="sd-field"><label>' + esc(T("sd.payoutacct")) + '</label><div class="sd-payout" id="wdAcct"><span class="sd-payout-load">' + esc(T("sd.loadingacct")) + '</span></div></div>' +
-        '<div class="sd-field"><label>' + esc(T("sd.message")) + ' <span class="sd-req">*</span></label><textarea id="wdNote" rows="3" placeholder="' + esc(T("sd.messageph")) + '"></textarea></div>' +
+        '<div class="sd-field"><label>' + esc(T("sd.message")) + ' <span style="color:#aab2c3;font-weight:500">(' + esc(T("sd.optional")) + ')</span></label><textarea id="wdNote" rows="3" placeholder="' + esc(T("sd.messageph")) + '"></textarea></div>' +
         '</div>' +
       '</div>' +
       '<div class="sd-dfoot sd-dfoot-note sd-wdfoot"><span class="sd-support-note"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.5"/></svg>' + esc(T("sd.withdrawsupport")) + '</span><button type="button" class="sd-btn" id="wdSave" style="width:100%">' + esc(T("sd.send")) + '</button></div></div>';
@@ -843,7 +845,7 @@
       }
       var go = $("wdAcctAdd") || $("wdAcctEdit");
       if (go) go.onclick = function () { openPayment(function (saved) { bank = saved; renderAcct(); }); };
-      $("wdSave").disabled = !(canMoney && acctReady());
+      $("wdSave").disabled = !(canMoney && acctReady()) || (Number($("wdAmt").value) || 0) > available + 0.0001;
     }
     fetch(CONFIG.API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({ action: "sellerBank", token: session.token }) })
@@ -855,16 +857,28 @@
     // Enable the form only when there's money to withdraw; re-checked with
     // fresh balances from the server as soon as they arrive.
     function applyBalances(b) {
-      walletMoney = Number(b.walletMoney) || 0; guarantee = Number(b.guaranteeMoney) || 0;
-      available = Math.max(0, Math.round((walletMoney - guarantee) * 100) / 100);
+      walletMoney = Number(b.walletMoney) || 0; guarantee = Number(b.guaranteeMoney) || 0; pendingWd = Number(b.pendingWithdraw) || 0;
+      available = Math.max(0, Math.round((walletMoney - guarantee - pendingWd) * 100) / 100);
       $("wdWallet").textContent = "$" + walletMoney.toFixed(2); $("wdGuar").textContent = "$" + guarantee.toFixed(2);
+      $("wdPend").textContent = "$" + pendingWd.toFixed(2); $("wdPendRow").hidden = !(pendingWd > 0);
       $("wdAvail").textContent = "$" + available.toFixed(2);
+      $("wdAmt").max = available.toFixed(2);
       var can = available > 0, form = $("wdForm"), blk = $("wdBlock");
       blk.hidden = can; if (!can) blk.textContent = T("sd.nowithdrawpop");
       form.classList.toggle("sd-disabled", !can);
       form.querySelectorAll("input,select,textarea").forEach(function (el) { el.disabled = !can; });
-      canMoney = can; renderAcct();
+      canMoney = can; renderAcct(); checkAmt();
     }
+    // Live check: the amount can't be more than the withdrawable money.
+    function checkAmt() {
+      var v = Number($("wdAmt").value) || 0, over = v > available + 0.0001, msg = $("wdMsg");
+      $("wdAmt").classList.toggle("sd-invalid", over);
+      if (over) { msg.hidden = false; msg.textContent = T("sd.maxwithdraw").replace("{x}", "$" + available.toFixed(2)); }
+      else if (msg.dataset.amt === "1") msg.hidden = true;
+      msg.dataset.amt = over ? "1" : "";
+      $("wdSave").disabled = !(canMoney && acctReady()) || over;
+    }
+    $("wdAmt").addEventListener("input", checkAmt);
     applyBalances(bal);
     fetchWallet(false).then(function (d) { if (d && d.balances && document.body.contains(root)) applyBalances(d.balances); });
 
@@ -874,17 +888,24 @@
       function fail(t) { msg.hidden = false; msg.textContent = t; }
       if (!(amt > 0)) return fail(T("sd.amountreq"));
       if (available <= 0) return fail(T("sd.nowithdraw"));
+      if (Math.round(amt * 100) / 100 > available) return fail(T("sd.maxwithdraw").replace("{x}", "$" + available.toFixed(2)));
       if (!acctReady()) return fail(T(method === "bank" ? "sd.nobankacct" : "sd.nousdtacct"));
-      if (!note) return fail(T("sd.messagereq"));
       if (!session.token) { reloginSoon(); return; }
-      var btn = this; btn.disabled = true; btn.textContent = T("sd.saving");
-      try {
-        var r = await fetch(CONFIG.API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify({ action: "sellerWithdraw", token: session.token, amount: amt, method: method, note: note }) });
-        var j = await r.json();
-        if (!j.ok) { btn.disabled = false; btn.textContent = T("sd.send"); if (j.auth) reloginSoon(j); else fail(j.error || "Couldn't submit."); return; }
-        close(); ok(T("sd.reqsent")); await ensureWallet();
-      } catch (x) { btn.disabled = false; btn.textContent = T("sd.send"); fail("Can't reach the server right now."); }
+      // Send → ask for the transaction password, then submit the request.
+      askTxPassword(T("sd.pinwithdraw").replace("{a}", "$" + amt.toFixed(2)), async function (txHash, pin) {
+        try {
+          var r = await fetch(CONFIG.API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify({ action: "sellerWithdraw", token: session.token, amount: amt, method: method, note: note, txPasswordHash: txHash }) });
+          var j = await r.json();
+          if (!j.ok) {
+            if (j.txpw) { pin.fail(j.error, j.locked); return; }   // wrong password → stay on the PIN popup
+            pin.close();
+            if (j.auth || j.frozen) { close(); reloginSoon(j); } else fail(j.error || "Couldn't submit.");
+            return;
+          }
+          pin.close(); close(); ok(T("sd.reqsent")); await ensureWallet();
+        } catch (x) { pin.fail("Can't reach the server right now."); }
+      });
     });
   }
 
@@ -1007,10 +1028,11 @@
         '<div class="sd-dhead"><h3>' + esc(T("sd.editstatus")) + '</h3><button type="button" class="sd-dclose" id="osX" aria-label="Close">&times;</button></div>' +
         '<div class="sd-dbody">' +
           '<p class="sd-msg" id="osMsg" hidden></p>' +
-          '<div class="sd-oskey"><span>' + esc(T("sd.th.orderkey")) + '</span><b>' + esc(key) + '</b></div>' +
-          '<div class="sd-field"><label for="osSel">' + esc(T("sd.status")) + '</label><select id="osSel" class="sd-select" style="width:100%">' +
+          '<div class="sd-oskey"><div><span>' + esc(T("sd.th.orderkey")) + '</span><b>' + esc(key) + '</b></div>' +
+            '<div><span>' + esc(T("sd.deductwallet")) + '</span><b class="sd-osamt">' + money(o.total) + '</b></div>' +
+            '<div><span>' + esc(T("sd.walletbalance")) + '</span><b id="osWal">' + (wallet.data && wallet.data.balances ? money(wallet.data.balances.walletMoney) : "…") + '</b></div></div>' +
+          '<div class="sd-field" style="margin-bottom:0"><label for="osSel">' + esc(T("sd.status")) + '</label><select id="osSel" class="sd-select" style="width:100%">' +
             '<option value="pending" selected>' + esc(T("sd.st.pending")) + '</option><option value="processing">' + esc(T("sd.st.processing")) + '</option></select></div>' +
-          '<p class="sd-oshint">' + esc(T("sd.statushint")) + '</p>' +
         '</div>' +
         '<div class="sd-dfoot"><button type="button" class="sd-btn sd-btn-grey" id="osCancel">' + esc(T("sd.cancel")) + '</button>' +
           '<button type="button" class="sd-btn" id="osSave" disabled>' + esc(T("sd.savebtn")) + '</button></div>' +
@@ -1021,24 +1043,82 @@
     document.addEventListener("keydown", onKey);
     $("osX").onclick = close; $("osCancel").onclick = close;
     root.addEventListener("click", function (e) { if (e.target === root) close(); });
-    $("osSel").onchange = function () { $("osSave").disabled = this.value !== "processing"; };
+    // Wallet must cover the order amount (checked again on the server).
+    function walletNow() { return wallet.data && wallet.data.balances ? Number(wallet.data.balances.walletMoney) || 0 : null; }
+    function check() {
+      var w = walletNow(), short = w !== null && w < (Number(o.total) || 0), msg = $("osMsg");
+      if (short && $("osSel").value === "processing") { msg.hidden = false; msg.textContent = T("sd.lowwallet").replace("{a}", money(o.total)).replace("{w}", money(w)); }
+      else msg.hidden = true;
+      $("osSave").disabled = $("osSel").value !== "processing" || short;
+    }
+    $("osSel").onchange = check;
+    if (walletNow() === null) fetchWallet(false).then(function () { if ($("osWal")) { $("osWal").textContent = walletNow() === null ? "—" : money(walletNow()); check(); } });
+    // Save → ask for the transaction password, then pay + update.
     $("osSave").onclick = function () {
-      var btn = this, msg = $("osMsg"); msg.hidden = true;
+      var msg = $("osMsg"); msg.hidden = true;
       if (!session.token) { reloginSoon(); return; }
-      btn.disabled = true; btn.textContent = T("sd.saving");
-      chatPost({ action: "sellerOrderStatus", id: o.id, status: "processing" }).then(function (j) {
-        if (!j || !j.ok) {
-          if (j && (j.auth || j.frozen)) { close(); return reloginSoon(j); }
-          btn.disabled = false; btn.textContent = T("sd.savebtn");
-          msg.hidden = false; msg.textContent = (j && j.error) || "Couldn't update the order.";
-          return;
-        }
+      askTxPassword(T("sd.pinpay").replace("{a}", money(o.total)), function (txHash, pin) {
+        return chatPost({ action: "sellerOrderStatus", id: o.id, status: "processing", txPasswordHash: txHash }).then(function (j) {
+          if (!j || !j.ok) {
+            if (j && (j.auth || j.frozen)) { pin.close(); close(); reloginSoon(j); return; }
+            if (j && j.txpw) { pin.fail(j.error, j.locked); return; }   // wrong password → stay on the PIN popup
+            pin.close(); msg.hidden = false; msg.textContent = (j && j.error) || "Couldn't update the order.";
+            return;
+          }
+          pin.close(); done(j);
+        }, function () { pin.fail("Can't reach the server right now."); });
+      });
+    };
+    function done(j) {
         var upd = j.order || {};
         (orders.list || []).forEach(function (x) { if (String(x.id) === String(o.id)) { x.status = upd.status || "processing"; if (upd.updatedAt) x.updatedAt = upd.updatedAt; } });
-        close(); paintOrderStats(); renderOrders(); ok(T("sd.statussaved"));
-      }, function () { btn.disabled = false; btn.textContent = T("sd.savebtn"); msg.hidden = false; msg.textContent = "Can't reach the server right now."; });
-    };
+        if (j.balances) { if (wallet.data) wallet.data.balances = j.balances; paintWalletStats(j.balances); }
+        close(); paintOrderStats(); renderOrders(); ok(T("sd.statussaved").replace("{a}", money(j.paid || o.total)));
+        fetchWallet(false).then(function () { if (!$("viewWallet").hidden) renderWallet(); });   // history gets the payment row
+    }
     $("osSel").focus();
+  }
+
+  // Transaction password popup (6 digits), shown on top of another dialog.
+  // onSubmit(hash, ctl) gets the PIN's hash (same as registration:
+  // AUTH.hash("sellertx", pin)) and ctl.close() / ctl.fail(message, locked).
+  function askTxPassword(subtitle, onSubmit) {
+    var root = document.createElement("div");
+    root.className = "sd-modal sd-pinmodal";
+    root.innerHTML =
+      '<div class="sd-dialog" role="dialog" aria-modal="true" style="width:380px">' +
+        '<div class="sd-dhead"><h3>' + esc(T("sd.pintitle")) + '</h3><button type="button" class="sd-dclose" id="pinX" aria-label="Close">&times;</button></div>' +
+        '<div class="sd-dbody">' +
+          '<div class="sd-pinic"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div>' +
+          '<p class="sd-pinsub">' + esc(subtitle) + '</p>' +
+          '<input id="pinIn" class="sd-pinin" type="password" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="••••••" aria-label="' + esc(T("sd.pintitle")) + '">' +
+          '<p class="sd-pinerr" id="pinErr" hidden></p>' +
+        '</div>' +
+        '<div class="sd-dfoot"><button type="button" class="sd-btn sd-btn-grey" id="pinCancel">' + esc(T("sd.cancel")) + '</button>' +
+          '<button type="button" class="sd-btn" id="pinOk" disabled>' + esc(T("sd.confirm")) + '</button></div>' +
+      '</div>';
+    document.body.appendChild(root);
+    var inp = $("pinIn"), okb = $("pinOk"), err = $("pinErr"), busy = false, locked = false;
+    function close() { document.removeEventListener("keydown", onKey, true); root.remove(); }
+    function onKey(e) { if (e.key === "Escape") { e.stopPropagation(); if (!busy) close(); } }
+    document.addEventListener("keydown", onKey, true);
+    $("pinX").onclick = $("pinCancel").onclick = function () { if (!busy) close(); };
+    root.addEventListener("click", function (e) { if (e.target === root && !busy) close(); });
+    function sync() { okb.disabled = busy || locked || !/^\d{6}$/.test(inp.value); }
+    inp.addEventListener("input", function () { var d = inp.value.replace(/\D+/g, "").slice(0, 6); if (d !== inp.value) inp.value = d; err.hidden = true; sync(); });
+    inp.addEventListener("keydown", function (e) { if (e.key === "Enter" && !okb.disabled) okb.click(); });
+    var ctl = {
+      close: close,
+      fail: function (m, lock) { busy = false; locked = !!lock; okb.textContent = T("sd.confirm"); err.hidden = false; err.textContent = m;
+        inp.value = ""; inp.disabled = locked; sync(); if (!locked) inp.focus(); }
+    };
+    okb.onclick = async function () {
+      if (okb.disabled) return;
+      busy = true; sync(); okb.textContent = T("sd.saving"); err.hidden = true;
+      try { var h = await AUTH.hash("sellertx", inp.value); await onSubmit(h, ctl); }
+      catch (x) { ctl.fail("Can't reach the server right now."); }
+    };
+    inp.focus();
   }
 
   // "Showing 11–20 of 34" + ‹ 1 2 3 › (with … for long ranges)
