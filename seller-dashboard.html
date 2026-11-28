@@ -566,10 +566,20 @@
       padding:6px 4px calc(6px + env(safe-area-inset-bottom)) 4px;box-shadow:0 -6px 20px rgba(16,24,48,.08)}
     .sd-tab{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;border:0;background:none;cursor:pointer;
       padding:6px 2px;color:#8793a7;font-size:11px;font-weight:700;border-radius:12px;transition:color .15s}
-    .sd-tab svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.8}
+    .sd-tab svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
     .sd-tab.active{color:var(--blue)}
     .sd-tab.active svg{stroke:var(--blue)}
     .sd-tab:active{background:#eef3ff}
+    /* Wallet: raised round button in the centre of the bar (like the shop's Basket) */
+    .sd-tab.sd-tab-fab{justify-content:flex-end;gap:4px}
+    .sd-tab.sd-tab-fab:active{background:none}
+    .sd-tab.sd-tab-fab>span:last-child{position:relative;top:-6px}
+    .sd-fab{width:56px;height:56px;margin-top:-28px;border-radius:50%;display:grid;place-items:center;background:#16233f;color:#fff;
+      border:4px solid #fff;box-shadow:0 6px 16px rgba(22,35,63,.35);transition:background .15s,transform .15s}
+    .sd-tab .sd-fab svg,.sd-tab.active .sd-fab svg{width:26px;height:26px;stroke:#fff;stroke-width:1.9}
+    .sd-tab .sd-fab svg circle{fill:#fff}
+    .sd-tab.sd-tab-fab.active .sd-fab{background:var(--blue,#2f6df6);box-shadow:0 6px 18px rgba(47,109,246,.4)}
+    .sd-tab.sd-tab-fab:active .sd-fab{transform:scale(.94)}
     .sd-body{padding-bottom:84px}
     /* hide the bottom bar while the sidebar drawer is open (keeps Log out reachable) */
     .sd-shell.sd-open .sd-tabbar{display:none}
@@ -927,8 +937,8 @@
       <button type="button" class="sd-tab" data-tab="products">
         <svg viewBox="0 0 24 24"><path d="M6 3h12a2 2 0 0 1 2 2v3H4V5a2 2 0 0 1 2-2z"/><path d="M4 8h16v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>
         <span data-i18n="sd.products">Products</span></button>
-      <button type="button" class="sd-tab" data-tab="wallet">
-        <svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/></svg>
+      <button type="button" class="sd-tab sd-tab-fab" data-tab="wallet">
+        <span class="sd-fab"><svg viewBox="0 0 24 24"><path d="M19 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h14a2 2 0 0 1 2 2v3"/><path d="M3 5v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3"/><path d="M21 12h-4a2 2 0 0 0 0 4h4z"/><circle cx="17.2" cy="14" r=".6" fill="currentColor"/></svg></span>
         <span data-i18n="sd.wallet">Wallet</span></button>
       <button type="button" class="sd-tab" data-tab="orders">
         <svg viewBox="0 0 24 24"><path d="M8 4h9a1 1 0 0 1 1 1v15l-3-2-3 2-3-2-3 2V5a1 1 0 0 1 1-1z"/><path d="M9 9h6M9 13h6"/></svg>
