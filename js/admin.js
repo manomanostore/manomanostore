@@ -43,6 +43,7 @@ window.ADMIN = (function () {
     out: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11"/>',
     ext: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
     menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+    pkg: '<path d="M21 16V8l-9-5-9 5v8l9 5z"/><path d="M3.3 7.3 12 12l8.7-4.7M12 12v9"/>',
     sidebar: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/><path class="chev" d="M15.5 9.5 13 12l2.5 2.5"/>',
     close: '<path d="M6 6l12 12M18 6L6 18"/>',
     search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
@@ -171,6 +172,7 @@ window.ADMIN = (function () {
     ["vendors", "Sellers", "store", ADMIN_ROLES],
     ["categories", "Categories", "tag", ["superadmin", "manager"]], ["banners", "Banners", "image", ["superadmin", "manager"]],
     ["wallet", "Wallet Transaction", "wallet", ["superadmin", "manager", "staff"]],
+    ["packages", "Packages", "pkg", ["superadmin", "manager"]],
     ["chat", "Support Chat", "chat", ADMIN_ROLES],
     ["visitors", "Visitors", "globe", ["superadmin", "manager"]],
     ["admins", "Admins", "shield", ["superadmin"]]
@@ -372,7 +374,7 @@ window.ADMIN = (function () {
     if (_chatW) { _chatW.destroy(); _chatW = null; }
     $("admView").innerHTML = skeleton();
     ({ dashboard: viewDashboard, orders: viewOrders, products: viewProducts, categories: viewCategories,
-       banners: viewBanners, vendors: viewVendors, wallet: viewWallet, chat: viewChat, visitors: viewVisitors, admins: viewAdmins })[r]().catch(function (e) {
+       banners: viewBanners, vendors: viewVendors, wallet: viewWallet, packages: viewPackages, chat: viewChat, visitors: viewVisitors, admins: viewAdmins })[r]().catch(function (e) {
       if (session) $("admView").innerHTML = '<div class="msg err">'+esc(e.message || e)+'</div>';
     });
   }
@@ -387,7 +389,7 @@ window.ADMIN = (function () {
     if (catalog && !force) return catalog;
     var res = await api("listCatalog");
     if (!res.ok) throw new Error(res.error);
-    catalog = { categories: res.categories || [], vendors: res.vendors || [], products: res.products || [], banners: res.banners || [], staff: res.staff || [] };
+    catalog = { categories: res.categories || [], vendors: res.vendors || [], products: res.products || [], banners: res.banners || [], staff: res.staff || [], packages: res.packages || [] };
     return catalog;
   }
   // After catalog edits, make sure this browser's shop shows them straight away.
@@ -1174,6 +1176,12 @@ window.ADMIN = (function () {
       ? f("vCode", "Staff code", '<input value="'+esc(myStaffCode())+'" readonly><small class="adm-hint-sm">The seller is added under your code.</small>') : "";
     var pwField = f("vPw", (isNew ? "Password" : "Set new password") + ' <span class="opt">(' + (isNew ? "needed to sign in" : "leave blank to keep the current one") + ')</span>',
       '<input id="vPw" type="password" minlength="8" autocomplete="new-password" placeholder="At least 8 characters">');
+    var curPkg = v.package || "silver", pkgExp = String(v.package_expires || "").slice(0, 10);
+    var pkgs = (catalog && catalog.packages && catalog.packages.length) ? catalog.packages : [{ key: "silver", name: "Silver Shop", label: "200", profit: 20, price: 0 }];
+    var pkgField = f("vPkg", "Account package", '<select id="vPkg">' + pkgs.map(function (o) {
+        var txt = o.name + " — " + o.label + " products · " + o.profit + "% profit · " + (Number(o.price) > 0 ? "$" + Number(o.price) : "Free");
+        return '<option value="' + esc(o.key) + '"' + (o.key === curPkg ? " selected" : "") + '>' + esc(txt) + '</option>'; }).join("") + '</select>') +
+      f("vPkgExp", "Package expires", '<input id="vPkgExp" type="date" value="' + esc(pkgExp) + '"><small class="adm-hint-sm">Blank = no expiry. ' + esc(pkgs[0].name) + ' (the free plan) never expires.</small>');
     var txField = f("vTx", (isNew ? "Transaction password" : "Set new transaction password") + ' <span class="opt">(' + (isNew ? "6 digits" : "6 digits · leave blank to keep") + ')</span>',
       '<input id="vTx" class="adm-pin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="off" placeholder="e.g. 912934">'+
       (isNew ? '' : '<small class="adm-hint-sm">'+(v.hasTxPassword ? "A transaction password is set." : '<span style="color:#b45309">No transaction password set yet.</span>')+'</small>'));
@@ -1202,7 +1210,7 @@ window.ADMIN = (function () {
         f("vRating", "Rating <span class=\"opt\">(0–5)</span>", '<input id="vRating" type="number" min="0" max="5" step="0.5" value="'+esc(v.rating == null ? '' : v.rating)+'" placeholder="0–5">') +
         f("vCreated", "Shop created date", '<input id="vCreated" type="date" max="'+todayIst+'" value="'+esc(createdDay)+'">'+
           '<small class="adm-hint-sm">Shown on the shop page as “Seller since”.</small>') +
-        pwField + txField + extra +
+        pwField + txField + pkgField + extra +
       '</div>',
       async function () {
         if (!$("vShop").value.trim()) return "Shop name is required.";
@@ -1219,6 +1227,8 @@ window.ADMIN = (function () {
           // email + mobile → a second hash so the seller can sign in with either
           if (email && AUTH.loginId(phone).length >= 6) payload.passwordHashPhone = await AUTH.hash("seller:" + AUTH.loginId(phone), pw);
         }
+        payload.package = $("vPkg").value;
+        payload.packageExpires = payload.package === pkgs[0].key ? "" : $("vPkgExp").value;
         var tx = $("vTx").value.trim();
         if (tx) {
           if (!/^\d{6}$/.test(tx)) return "The transaction password must be exactly 6 digits, e.g. 912934.";
@@ -1250,14 +1260,15 @@ window.ADMIN = (function () {
     function kindOf(s) { return s === "approved" ? "verified" : s === "rejected" ? "blocked" : "pending"; }
     function txRow(t) {
       var auto = t.type === "earning" || t.type === "orderpay";   // computed from orders, not editable
+      var pkgPay = t.type === "package";
       var pay = t.type === "orderpay";   // seller paid the order amount when moving it to Processing
       var actions = auto ? '<span class="adm-cell-sub">'+(pay ? 'Auto · order processing' : 'Auto · order delivered')+'</span>' : can("updateTx")
         ? '<button type="button" class="adm-icon-btn" data-editamt="'+esc(t.id)+'" data-amt="'+esc(t.amount)+'" data-cur="'+esc(t.currency || '')+'" data-type="'+esc(t.type || '')+'" data-status="'+esc(t.status || 'pending')+'" title="Edit transaction" aria-label="Edit transaction">'+svg("edit")+'</button>'
         : '<span class="adm-cell-sub">'+(t.note ? esc(t.note) : (t.status === "pending" ? "Pending review" : "—"))+'</span>';
       return '<tr>'+
         '<td><div class="adm-cell-main">'+esc(t.sellerName)+'</div><div class="adm-cell-sub">#'+esc(t.id)+' · '+esc(dt(t.createdAt))+'</div></td>'+
-        '<td>'+esc(pay ? "Order payment" : auto ? "Order delivered" : cap(t.type))+(auto && t.note ? '<div class="adm-cell-sub adm-clip" title="'+esc(t.note)+'">'+esc(t.note)+'</div>' : '')+'</td>'+
-        '<td><strong'+(pay ? ' style="color:#b4121f"' : auto ? ' class="adm-profit"' : '')+'>'+(pay ? '−' : auto ? '+' : '')+esc(t.currency || '$')+Number(t.amount).toFixed(2)+'</strong>'+(t.account ? '<div class="adm-cell-sub">'+esc(t.account)+'</div>' : '')+'</td>'+
+        '<td>'+esc(pay ? "Order payment" : auto ? "Order delivered" : pkgPay ? "Package upgrade" : cap(t.type))+(pkgPay && t.note ? '<div class="adm-cell-sub adm-clip" title="'+esc(t.note)+'">'+esc(t.note)+'</div>' : '')+(auto && t.note ? '<div class="adm-cell-sub adm-clip" title="'+esc(t.note)+'">'+esc(t.note)+'</div>' : '')+'</td>'+
+        '<td><strong'+(pay || pkgPay ? ' style="color:#b4121f"' : auto ? ' class="adm-profit"' : '')+'>'+(pay || pkgPay ? '−' : auto ? '+' : '')+esc(t.currency || '$')+Number(t.amount).toFixed(2)+'</strong>'+(t.account ? '<div class="adm-cell-sub">'+esc(t.account)+'</div>' : '')+'</td>'+
         '<td>'+esc((t.method || '—').toUpperCase())+'</td>'+
         '<td>'+pill(t.status, kindOf(t.status))+'</td>'+
         '<td>'+(t.voucher ? '<a class="adm-link" target="_blank" rel="noopener" href="'+esc(t.voucher)+'">View</a>' : '<span class="adm-cell-sub">—</span>')+'</td>'+
@@ -1452,6 +1463,66 @@ window.ADMIN = (function () {
         var r = await api("addTx", { seller_id: id, type: "deposit", amount: amt, method: $("dMethod").value, note: $("dNote").value });
         if (!r.ok) return r.error;
         toast("Deposit added — pending approval"); route();
+      });
+  }
+
+  /* ------------------------------ Packages ------------------------------ */
+  // Seller account packages (Packages sheet): what each plan allows, its profit
+  // % and its upgrade price. Sellers see these when upgrading their shop.
+  async function viewPackages() {
+    var res = await api("listPackages");
+    if (!res.ok) { $("admView").innerHTML = '<div class="msg err">' + esc(res.error) + '</div>'; return; }
+    var list = res.packages || [];
+    $("admView").innerHTML =
+      '<p class="adm-hint" style="margin:0 0 16px">Sellers can upgrade to a higher package from their dashboard, paying the price from their wallet. ' +
+        'The first package is the free default for every new seller. Profit is the seller\'s share of each product\'s price.</p>' +
+      '<div class="adm-pkgs">' + list.map(function (p, i) {
+        return '<div class="adm-pkg"><div class="adm-pkg-head"><span class="adm-pkg-ic">' + svg("pkg", 20) + '</span><div><h3>' + esc(p.name) + '</h3>' +
+          '<span class="adm-cell-sub">' + (i === 0 ? "Free default plan" : "Upgrade plan") + '</span></div>' +
+          '<div class="adm-pkg-price">' + (Number(p.price) > 0 ? money(p.price) : "Free") + '</div></div>' +
+          '<div class="adm-kvs" style="grid-template-columns:repeat(3,1fr);margin:14px 0">' +
+            '<div class="adm-kv"><span>Products</span><b>' + esc(p.label) + '</b></div>' +
+            '<div class="adm-kv"><span>Seller profit</span><b class="adm-profit">' + esc(String(p.profit)) + '%</b></div>' +
+            '<div class="adm-kv"><span>Validity</span><b>' + (i === 0 ? "No expiry" : esc(yearsLabel(p.days))) + '</b></div></div>' +
+          '<button type="button" class="btn btn-ghost adm-mini" data-pkg="' + esc(p.id) + '">' + svg("edit") + ' Edit package</button></div>';
+      }).join("") + '</div>';
+    $("admView").onclick = function (e) {
+      var b = e.target.closest("[data-pkg]"); if (!b) return;
+      var p = list.filter(function (x) { return String(x.id) === b.dataset.pkg; })[0]; if (p) packageForm(p, list.indexOf(p) === 0);
+    };
+  }
+  // Package validity: 1 year (365 days) or 2 years (730 days).
+  var PKG_VALIDITY = [[365, "1 year"], [730, "2 years"]];
+  function yearsLabel(days) {
+    var hit = PKG_VALIDITY.filter(function (v) { return v[0] === Number(days); })[0];
+    return hit ? hit[1] : Number(days) + " days";
+  }
+  function packageForm(p, isFree) {
+    var curDays = Number(p.days) === 730 ? 730 : 365;
+    var customLabel = p.label !== (p.limit ? String(p.limit) : "Unlimited") ? p.label : "";
+    modal("Edit package — " + p.name,
+      '<div class="adm-form-cols">' +
+        f("pkName", "Package name", '<input id="pkName" maxlength="40" required value="' + esc(p.name) + '">', "full") +
+        f("pkLimit", "Product limit", '<input id="pkLimit" type="number" min="0" step="1" value="' + esc(p.limit) + '"><small class="adm-hint-sm">0 = no limit.</small>') +
+        f("pkLabel", "Limit shown to sellers (optional)", '<input id="pkLabel" maxlength="20" value="' + esc(customLabel) + '" placeholder="e.g. 1500+"><small class="adm-hint-sm">Blank = the number.</small>') +
+        f("pkProfit", "Seller profit (%)", '<input id="pkProfit" type="number" min="0" max="100" step="0.1" value="' + esc(p.profit) + '">') +
+        f("pkPrice", "Upgrade price (USD)", '<input id="pkPrice" type="number" min="0" step="0.01" value="' + esc(p.price) + '">' + (isFree ? '<small class="adm-hint-sm">The free default plan — keep 0.</small>' : '')) +
+        f("pkDays", "Package expires after", '<select id="pkDays"' + (isFree ? " disabled" : "") + '>' + PKG_VALIDITY.map(function (v) {
+            return '<option value="' + v[0] + '"' + (v[0] === curDays ? " selected" : "") + '>' + v[1] + '</option>'; }).join("") + '</select>' +
+          '<small class="adm-hint-sm">' + (isFree ? "The free plan never expires." : "Counted from the day the seller upgrades.") + '</small>') +
+      '</div><p class="adm-hint">Changes apply right away: new limits and profit % are used for sellers on this package (orders already placed keep their profit). Sellers who already paid keep their package until it expires.</p>',
+      async function () {
+        var lim = Number($("pkLimit").value), pr = Number($("pkProfit").value), cost = Number($("pkPrice").value), dd = Number($("pkDays").value);
+        if (!$("pkName").value.trim()) return "Enter a package name.";
+        if (!(lim >= 0) || Math.floor(lim) !== lim) return "Product limit must be a whole number (0 = no limit).";
+        if (!(pr >= 0 && pr <= 100)) return "Seller profit must be between 0 and 100%.";
+        if (!(cost >= 0)) return "Price must be 0 or more.";
+        if (dd !== 365 && dd !== 730) return "Choose 1 year or 2 years.";
+        var r = await api("savePackage", { id: p.id, name: $("pkName").value.trim(), limit: Number($("pkLimit").value), label: $("pkLabel").value.trim(),
+          profit: Number($("pkProfit").value), price: Number($("pkPrice").value), days: Number($("pkDays").value) });
+        if (!r.ok) return r.error;
+        catalogChanged();
+        toast("Package saved"); route();
       });
   }
 

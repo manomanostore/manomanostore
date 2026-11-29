@@ -111,11 +111,88 @@
   // show on refresh without signing in again.
   function applyProfile(p) {
     if (!p || !session) return;
+    if (p.package) { session = Object.assign({}, session, { package: p.package, packageName: p.packageName, packageLimit: p.packageLimit,
+      packageLabel: p.packageLabel, packageProfit: p.packageProfit, packageExpires: p.packageExpires }); paintPackage(); }
     var before = JSON.stringify([session.shopName, session.name, session.email, session.phone, session.rating, session.shopStatus, session.shopImage]);
     session = Object.assign({}, session, p, { token: session.token });
     if (window.SELLER && SELLER.save) SELLER.save(session);
     if (before === JSON.stringify([session.shopName, session.name, session.email, session.phone, session.rating, session.shopStatus, session.shopImage])) return;
     paintIdentity(session); paintShopStatus(session);
+  }
+
+  /* ---------------------------- Account package ---------------------------- */
+  // Fallback list (the server sends the real one with the wallet).
+  var PKG_DEFAULT = [
+    { key: "silver", name: "Silver Shop", limit: 200, label: "200", profit: 20, price: 0 },
+    { key: "elite", name: "Elite Shop", limit: 600, label: "600", profit: 35, price: 500 },
+    { key: "premium", name: "Premium Shop", limit: 0, label: "1500+", profit: 45, price: 2000 }];
+  function pkgList() { return (wallet.data && wallet.data.packages && wallet.data.packages.length) ? wallet.data.packages : PKG_DEFAULT; }
+  function pkgPct() { var n = session && Number(session.packageProfit); return isFinite(n) && n > 0 ? n : null; }
+  // The seller's profit on a catalog product: price × their package % (the
+  // server uses the same rule for their shop and orders).
+  function profitOf(p) { var pct = pkgPct(); return pct != null ? Math.round((Number(p.price) || 0) * pct) / 100 : (Number(p.sellerProfit) || 0); }
+  function paintPackage() {
+    if (!session || !$("pkgName")) return;
+    var used = wallet.data && wallet.data.balances ? Number(wallet.data.balances.productCount) || 0 : null;
+    var label = session.packageLabel || (session.packageLimit ? String(session.packageLimit) : "200");
+    $("pkgName").textContent = session.packageName || "Silver Shop";
+    $("pkgLimit").textContent = (used != null ? used + " / " : "") + label;
+    $("pkgProfit").textContent = (session.packageProfit || 20) + "%";
+    $("pkgExpires").textContent = session.packageExpires || T("sd.noexpiry");
+    var top = pkgList()[pkgList().length - 1];
+    $("pkgUpgrade").textContent = session.package === top.key ? T("sd.viewplans") : T("sd.upgrade");
+  }
+  function openPackages() {
+    var cur = (session && session.package) || "silver", list = pkgList();
+    var rank = function (k) { for (var i = 0; i < list.length; i++) if (list[i].key === k) return i; return 0; };
+    var tick = '<svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>';
+    var root = document.createElement("div"); root.className = "sd-modal";
+    root.innerHTML = '<div class="sd-dialog" role="dialog" aria-modal="true" style="width:480px">' +
+      '<div class="sd-dhead"><h3>' + esc(T("sd.choosepkg")) + '</h3><button type="button" class="sd-dclose" id="pkX" aria-label="Close">&times;</button></div>' +
+      '<div class="sd-dbody"><p class="sd-msg" id="pkMsg" hidden></p><div class="sd-pkgs">' + list.map(function (p) {
+        var isCur = p.key === cur, lower = rank(p.key) < rank(cur);
+        var btn = isCur ? '<button type="button" class="sd-btn sd-btn-ghost" disabled>' + esc(T("sd.curplan")) + '</button>'
+          : lower ? '<button type="button" class="sd-btn sd-btn-ghost" disabled>' + esc(T("sd.included")) + '</button>'
+          : '<button type="button" class="sd-btn" data-pkg="' + esc(p.key) + '">' + esc(T("sd.upgradeto").replace("{a}", "$" + Number(p.price).toFixed(2))) + '</button>';
+        return '<div class="sd-pkgc ' + esc(p.key) + (isCur ? ' cur' : '') + '">' +
+          '<h4><span class="sd-pkgic"><svg viewBox="0 0 24 24"><path d="M21 16V8l-9-5-9 5v8l9 5z"/><path d="M3.3 7.3 12 12l8.7-4.7"/></svg></span>' + esc(p.name) +
+            (isCur ? ' <span class="sd-pkgtag">' + esc(T("sd.curshort")) + '</span>' : '') + '</h4>' +
+          '<div class="sd-pkgprice">' + (Number(p.price) > 0 ? "$" + Number(p.price).toFixed(0) + '<small>' + esc(Number(p.days) === 730 ? T("sd.per2y") : T("sd.peryear")) + '</small>' : esc(T("sd.free"))) + '</div>' +
+          '<ul><li>' + tick + '<b>' + esc(p.label || String(p.limit)) + '</b> ' + esc(T("sd.pkgproducts")) + '</li>' +
+          '<li>' + tick + '<b>' + esc(String(p.profit)) + '%</b> ' + esc(T("sd.profit").toLowerCase()) + '</li></ul>' + btn + '</div>';
+      }).join("") + '</div></div></div>';
+    document.body.appendChild(root);
+    function close() { document.removeEventListener("keydown", onKey); root.remove(); }
+    function onKey(e) { if (e.key === "Escape") close(); }
+    document.addEventListener("keydown", onKey);
+    $("pkX").onclick = close;
+    root.addEventListener("click", function (e) {
+      if (e.target === root) return close();
+      var b = e.target.closest("[data-pkg]"); if (!b) return;
+      var p = list.filter(function (x) { return x.key === b.getAttribute("data-pkg"); })[0]; if (!p) return;
+      var msg = $("pkMsg"); msg.hidden = true;
+      var w = wallet.data && wallet.data.balances ? Number(wallet.data.balances.walletMoney) || 0 : null;
+      if (w !== null && w < Number(p.price)) { msg.hidden = false; msg.textContent = T("sd.lowwalletpkg").replace("{a}", "$" + Number(p.price).toFixed(2)).replace("{w}", money(w)); return; }
+      if (!session.token) { reloginSoon(); return; }
+      askTxPassword(T("sd.pinpkg").replace("{a}", "$" + Number(p.price).toFixed(2)).replace("{p}", p.name), function (txHash, pin) {
+        return chatPost({ action: "sellerUpgradePackage", package: p.key, txPasswordHash: txHash }).then(function (j) {
+          if (!j || !j.ok) {
+            if (j && j.txpw) { pin.fail(j.error, j.locked); return; }
+            pin.close();
+            if (j && (j.auth || j.frozen)) { close(); reloginSoon(j); return; }
+            msg.hidden = false; msg.textContent = (j && j.error) || "Couldn't upgrade.";
+            return;
+          }
+          pin.close(); close();
+          if (j.balances) { if (wallet.data) wallet.data.balances = j.balances; paintWalletStats(j.balances); }
+          applyProfile(j.seller);
+          if (store.loaded) renderStore();
+          mine.loaded = false;
+          ok(T("sd.pkgdone").replace("{p}", p.name));
+          fetchWallet(false).then(function () { if (!$("viewWallet").hidden) renderWallet(); });
+        }, function () { pin.fail("Can't reach the server right now."); });
+      });
+    });
   }
 
   // Downscale a chosen image to <=max px and return a compact JPEG data URL.
@@ -358,7 +435,8 @@
     var old = (p.oldPrice !== "" && p.oldPrice != null) ? '<span class="sd-pold">$' + Number(p.oldPrice).toFixed(2) + '</span>' : '';
     var badge = p.badge ? '<span class="sd-pbadge">' + esc(p.badge) + '</span>' : '';
     var rate = Number(p.rating) > 0 ? '<span class="sd-prate">★ ' + Number(p.rating).toFixed(1) + '</span>' : '';
-    var profit = Number(p.sellerProfit) > 0 ? '<div class="sd-pprofit">' + esc(T("sd.profit")) + ': $' + Number(p.sellerProfit).toFixed(2) + '</div>' : '';
+    var pf = profitOf(p);
+    var profit = pf > 0 ? '<div class="sd-pprofit">' + esc(T("sd.profit")) + ': $' + pf.toFixed(2) + '</div>' : '';
     var picked = sel[p.id] != null;
     var control = picked
       ? '<div class="sd-qtyrow"><div class="sd-qty"><button type="button" data-dec="' + esc(p.id) + '">−</button>' +
@@ -421,12 +499,12 @@
     ids.forEach(function (id) {
       var p = store.byId[id]; if (!p) return;
       var qty = qtyOf(id), lineSub = p.price * qty;
-      sub += lineSub; prof += (Number(p.sellerProfit) || 0) * qty;
+      sub += lineSub; prof += profitOf(p) * qty;
       var img = p.imageUrl || "";
       rows += '<div class="sd-selrow">' +
         '<span class="sd-selthumb"' + (img ? ' style="background-image:url(\'' + esc(img) + '\')"' : '') + '></span>' +
         '<div class="sd-selinfo"><div class="sd-seln">' + esc(p.name) + '</div>' +
-          '<div class="sd-selp">$' + Number(p.price).toFixed(2) + ' · ' + esc(T("sd.profit")) + ' $' + Number(p.sellerProfit || 0).toFixed(2) + '</div></div>' +
+          '<div class="sd-selp">$' + Number(p.price).toFixed(2) + ' · ' + esc(T("sd.profit")) + ' $' + profitOf(p).toFixed(2) + '</div></div>' +
         '<div class="sd-qty"><button type="button" data-dec="' + esc(id) + '">−</button>' +
           '<input type="number" min="1" value="' + qty + '" data-qid="' + esc(id) + '"><button type="button" data-inc="' + esc(id) + '">+</button></div>' +
         '<span class="sd-selsub">$' + lineSub.toFixed(2) + '</span>' +
@@ -660,7 +738,7 @@
   var wallet = { data: null };
   function money(n) { n = Number(n) || 0; return (n < -0.004 ? "−$" : "$") + Math.abs(n).toFixed(2); }   // negative wallet → "−$64.05"
   function fmtDate(iso) { var d = new Date(iso); return isNaN(d) ? "" : IST_DATE.format(d); }   // IST, e.g. 27/11/2026
-  function txTypeLabel(t) { return t === "deposit" ? T("sd.deposit") : t === "withdraw" ? T("sd.withdraw2") : t === "guarantee" ? T("sd.guaranteet") : t === "purchase" ? T("sd.purchase") : t === "earning" ? T("sd.earning") : t === "orderpay" ? T("sd.orderpay") : t; }
+  function txTypeLabel(t) { return t === "deposit" ? T("sd.deposit") : t === "withdraw" ? T("sd.withdraw2") : t === "guarantee" ? T("sd.guaranteet") : t === "purchase" ? T("sd.purchase") : t === "earning" ? T("sd.earning") : t === "orderpay" ? T("sd.orderpay") : t === "package" ? T("sd.pkgtx") : t; }
 
   function paintWalletStats(bal) {
     if (!bal) return;
@@ -681,7 +759,7 @@
       var r = await fetch(CONFIG.API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify({ action: "sellerWallet", token: session.token }) });
       var j = await r.json();
-      if (j.ok) { wallet.data = j; paintWalletStats(j.balances); applyProfile(j.seller); return j; }
+      if (j.ok) { wallet.data = j; paintWalletStats(j.balances); applyProfile(j.seller); paintPackage(); return j; }
       if (j.auth && (interactive || j.frozen)) reloginSoon(j);
     } catch (e) {}
     return null;
@@ -711,11 +789,11 @@
     $("wlHist").innerHTML = '<div class="sd-tablewrap"><table class="sd-table"><thead><tr>' +
       '<th>' + esc(T("sd.date")) + '</th><th>' + esc(T("sd.amount")) + '</th><th>' + esc(T("sd.type")) + '</th><th>' + esc(T("sd.method")) + '</th><th>' + esc(T("sd.status")) + '</th>' +
       '</tr></thead><tbody>' + txs.map(function (t) {
-        var wd = t.type === "withdraw" || t.type === "purchase" || t.type === "orderpay";   // money out of the wallet
+        var wd = t.type === "withdraw" || t.type === "purchase" || t.type === "orderpay" || t.type === "package";   // money out of the wallet
         return '<tr>' +
           '<td>' + istDateTime(t.createdAt) + '</td>' +
           '<td style="font-weight:800" class="sd-txamt ' + (wd ? 'wd' : 'dep') + '">' + (wd ? '−' : '+') + esc(t.currency || '$') + Number(t.amount).toFixed(2) + '</td>' +
-          '<td>' + esc(txTypeLabel(t.type)) + ((t.type === "purchase" || t.type === "earning" || t.type === "orderpay") && t.note ? '<small class="sd-txsub" title="' + esc(t.note) + '">' + esc(t.note) + "</small>" : "") + '</td>' +
+          '<td>' + esc(txTypeLabel(t.type)) + ((t.type === "purchase" || t.type === "earning" || t.type === "orderpay" || t.type === "package") && t.note ? '<small class="sd-txsub" title="' + esc(t.note) + '">' + esc(t.note) + "</small>" : "") + '</td>' +
           '<td>' + esc(t.method ? t.method.toUpperCase() : '—') + '</td>' +
           '<td><span class="sd-txpill ' + esc(t.status) + '">' + esc(T("sd." + t.status)) + '</span></td>' +
           '</tr>';
@@ -1301,6 +1379,8 @@
 
     // Wallet action buttons + live balances on the dashboard
     if ($("wlWithdraw")) $("wlWithdraw").addEventListener("click", openWithdraw);
+    if ($("pkgUpgrade")) $("pkgUpgrade").addEventListener("click", openPackages);
+    paintPackage();
     if ($("wlRecharge")) $("wlRecharge").addEventListener("click", function () { openRecharge("deposit"); });
     // Guarantee Recharge: kept for layout only (guarantee money is set by staff) — no action.
     fetchWallet();   // populate Guarantee Money, Total Products and Wallet Balance cards

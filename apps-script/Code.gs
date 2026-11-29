@@ -57,6 +57,43 @@ var FROZEN_MSG = "Your account has been frozen. Please contact support.";
 
 // Currency symbol stored with every wallet transaction (change once here).
 var CURRENCY_SYMBOL = "₹";
+// Seller account packages live in the "Packages" sheet and are edited by an
+// admin/manager in the admin panel (Packages page). These are only the
+// starting values, written to the sheet the first time it's empty.
+//   product_limit  how many products the shop can hold (0 = no limit)
+//   limit_label    what sellers see for the limit (e.g. "1500+"; blank = the number)
+//   profit         the seller's profit, % of the product price, on every product
+//   price          upgrade cost in $ (paid from the wallet)
+//   days           how long a paid package lasts: 365 (1 year) or 730 (2 years)
+//   sort           order low → high; the FIRST package is the free default
+var DEFAULT_PACKAGES = [
+  { key: "silver",  name: "Silver Shop",  product_limit: 200, limit_label: "",      profit: 20, price: 0,    days: 365, sort: 1 },
+  { key: "elite",   name: "Elite Shop",   product_limit: 600, limit_label: "",      profit: 35, price: 500,  days: 365, sort: 2 },
+  { key: "premium", name: "Premium Shop", product_limit: 0,   limit_label: "1500+", profit: 45, price: 2000, days: 365, sort: 3 }
+];
+var _pkgCache = null;   // per request
+function loadPackages() {
+  if (_pkgCache) return _pkgCache;
+  var rows = readRows("packages").filter(function (r) { return r.id !== "" && String(r.key || "").trim(); });
+  if (!rows.length) {
+    var sh = sheet("packages");
+    DEFAULT_PACKAGES.forEach(function (d) { var rec = {}; for (var k in d) rec[k] = d[k]; rec.id = nextId(sh); rec.updatedAt = new Date().toISOString(); appendNamed("packages", rec); });
+    rows = readRows("packages").filter(function (r) { return r.id !== "" && String(r.key || "").trim(); });
+  }
+  var list = rows.map(function (r) {
+    var limit = Math.max(0, Math.floor(Number(r.product_limit) || 0));
+    return { id: Number(r.id) || r.id, key: String(r.key).trim().toLowerCase(), name: String(r.name || r.key),
+             limit: limit, label: String(r.limit_label || "").trim() || (limit ? String(limit) : "Unlimited"),
+             profit: Math.max(0, Math.min(100, Number(r.profit) || 0)), price: Math.max(0, round2(r.price)),
+             days: Math.max(1, Math.floor(Number(r.days) || 365)), sort: Number(r.sort) || 0 };
+  }).sort(function (a, b) { return a.sort - b.sort || (Number(a.id) - Number(b.id)); });
+  var map = {}; list.forEach(function (p) { map[p.key] = p; });
+  _pkgCache = { list: list, map: map, order: list.map(function (p) { return p.key; }) };
+  return _pkgCache;
+}
+function pkgMap() { return loadPackages().map; }
+function pkgOrder() { return loadPackages().order; }
+
 // Order workflow. "shipped" is shown as "On the way" in the panels; older
 // "received" orders are read as "pending" (see orderRec).
 var ORDER_STATUSES = ["pending", "processing", "shipped", "delivered", "cancelled"];
@@ -64,8 +101,8 @@ var ORDER_STATUSES = ["pending", "processing", "shipped", "delivered", "cancelle
 var SHEETS = {
   users:      { name: "Users",      headers: ["id","username","name","passwordHash","role","status","createdAt","updatedAt","lastLoginAt","tokenHash","tokenExpires","staff_code"],
                 textCols: ["username","passwordHash","tokenHash","staff_code"] },
-  sellers:    { name: "Sellers",    headers: ["id","name","email","phone","status","shopName","shop_status","staff_code","certType","certFront","certBack","shopImageURL","invite","rating","passwordHash","createdAt","updatedAt","tokenHash","tokenExpires","passwordHashPhone","frozen","frozenAt","txPasswordHash"],
-                textCols: ["phone","email","passwordHash","staff_code","tokenHash","passwordHashPhone","txPasswordHash"] },
+  sellers:    { name: "Sellers",    headers: ["id","name","email","phone","status","shopName","shop_status","staff_code","certType","certFront","certBack","shopImageURL","invite","rating","passwordHash","createdAt","updatedAt","tokenHash","tokenExpires","passwordHashPhone","frozen","frozenAt","txPasswordHash","package","package_expires"],
+                textCols: ["phone","email","passwordHash","staff_code","tokenHash","passwordHashPhone","txPasswordHash","package_expires"] },
   orders:     { name: "Orders",     headers: ["id","userId","identifier","itemsJson","total","status","createdAt",
                                               "seller_id","customer_name","customer_phone","address","note","created_by","updatedAt","paid_amount","paidAt"],
                 textCols: ["identifier","customer_phone"] },
@@ -76,6 +113,7 @@ var SHEETS = {
   banners:    { name: "Banners",    headers: ["id","image_url","order","status"] },
   sellerproducts: { name: "SellerProducts", headers: ["id","seller_id","product_id","name","price","profit","qty","status","createdAt","updatedAt"] },
   wallet:       { name: "Wallet",       headers: ["id","seller_id","guarantee","total_visitor","updatedAt"] },
+  packages:     { name: "Packages",     headers: ["id","key","name","product_limit","limit_label","profit","price","days","sort","updatedAt"] },
   transactions: { name: "Transactions", headers: ["id","seller_id","type","method","amount","currency","account","voucher","status","note","createdAt","updatedAt"] },
   messages:     { name: "Messages",     headers: ["id","seller_id","sender","admin_id","admin_name","text","images_json","status","createdAt","deliveredAt","seenAt"] },
   bank_accounts: { name: "bank_accounts", headers: ["id","seller_id","cash_on","bank_on","bank_name","bank_acc_name","bank_acc_no","ifsc","usdt_on","usdt_link","usdt_address","createdAt","updatedAt"],
@@ -97,7 +135,7 @@ var PERMS = {
   deleteCategory: ["superadmin", "manager"], saveVendor: ADMIN_ROLES,
   deleteVendor: ["superadmin", "manager"], importCatalog: ["superadmin", "manager"],
   saveBanner: ["superadmin", "manager"], deleteBanner: ["superadmin", "manager"],
-  listWallet: ADMIN_ROLES, walletFeed: ADMIN_ROLES, addTx: ADMIN_ROLES, updateTx: ["superadmin", "manager"], setGuarantee: ADMIN_ROLES, sellerBank: ADMIN_ROLES, saveSellerBank: ADMIN_ROLES,
+  listWallet: ADMIN_ROLES, walletFeed: ADMIN_ROLES, addTx: ADMIN_ROLES, updateTx: ["superadmin", "manager"], setGuarantee: ADMIN_ROLES, sellerBank: ADMIN_ROLES, saveSellerBank: ADMIN_ROLES, listPackages: ADMIN_ROLES, savePackage: ["superadmin", "manager"],
   listAdmins: ["superadmin"], saveAdmin: ["superadmin"], deleteAdmin: ["superadmin"],
   chatList: ADMIN_ROLES, chatThread: ADMIN_ROLES, chatSend: ADMIN_ROLES, chatDelete: ["superadmin"], chatClear: ["superadmin"], chatImage: ADMIN_ROLES,
   sellerShop: ADMIN_ROLES, placeOrder: ADMIN_ROLES, editOrder: ADMIN_ROLES, deleteOrder: ADMIN_ROLES,
@@ -142,6 +180,7 @@ function doPost(e) {
       case "sellerChat":     return json(sellerChat(body));
       case "sellerOrders":   return json(sellerOrders(body));
       case "sellerOrderStatus": return json(withLock(function () { return sellerOrderStatus(body); }));
+      case "sellerUpgradePackage": return json(withLock(function () { return sellerUpgradePackage(body); }));
       case "sellerChatSend": return json(sellerChatSend(body));
       case "sellerChatImage":return json(sellerChatImage(body));
       case "saveCart":      return json(withLock(function () { return saveCart(body); }));
@@ -522,11 +561,54 @@ function ensureColumns(key, names) {
   names.forEach(function (h) { if (have.indexOf(h) < 0) { sh.getRange(1, have.length + 1).setValue(h); have.push(h); } });
 }
 
+// "YYYY-MM-DD" from a sheet value (text or a Date the sheet converted).
+function ymd(x) {
+  if (x instanceof Date) return isNaN(x) ? "" : Utilities.formatDate(x, "Asia/Kolkata", "yyyy-MM-dd");
+  var m = /^(\d{4}-\d{2}-\d{2})/.exec(String(x || "").trim());
+  return m ? m[1] : "";
+}
+// A seller's active package. A paid package whose expiry date has passed falls
+// back to the free Silver package.
+function sellerPackage(v) {
+  var P = loadPackages(), base = P.order[0] || "silver";
+  var key = String((v && v.package) || "").trim().toLowerCase(), exp = ymd(v && v.package_expires);
+  if (!P.map[key]) key = base;
+  var today = Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyy-MM-dd");
+  if (key !== base && exp && exp < today) { key = base; exp = ""; }
+  var p = P.map[key] || P.list[0] || { name: "Silver Shop", limit: 200, label: "200", profit: 20, price: 0 };
+  return { key: key, name: p.name, limit: p.limit, profit: p.profit, price: p.price, label: p.label, expires: key === base ? "" : exp };
+}
+function packageList() {
+  return loadPackages().list.map(function (p) { return { key: p.key, name: p.name, limit: p.limit, profit: p.profit, price: p.price, label: p.label, days: p.days }; });
+}
+// Admin/manager edits a package: name, product limit (+ label), profit %, price, days.
+function adminSavePackage(p) {
+  var row = readRows("packages").filter(function (r) { return r.id !== "" && String(r.id) === String(p.id); })[0];
+  if (!row) return { ok: false, error: "Package not found — refresh and try again." };
+  var name = String(p.name || "").trim().slice(0, 40);
+  if (!name) return { ok: false, error: "Enter a package name." };
+  var limit = Number(p.limit), profit = Number(p.profit), price = Number(p.price), days = Number(p.days);
+  if (!isFinite(limit) || limit < 0 || Math.floor(limit) !== limit) return { ok: false, error: "Product limit must be a whole number (0 = no limit)." };
+  if (!isFinite(profit) || profit < 0 || profit > 100) return { ok: false, error: "Profit must be between 0 and 100%." };
+  if (!isFinite(price) || price < 0) return { ok: false, error: "Price must be 0 or more." };
+  if (days !== 365 && days !== 730) return { ok: false, error: "Validity must be 1 year or 2 years." };
+  var res = saveRecord("packages", { id: row.id, name: name, product_limit: limit, limit_label: String(p.label || "").trim().slice(0, 20),
+    profit: round2(profit), price: round2(price), days: days }, function () { return ""; });
+  if (!res.ok) return res;
+  _pkgCache = null;
+  return { ok: true, packages: loadPackages().list };
+}
+// The seller's profit on a product under their package: price × package %.
+function packageProfit(price, pkg) { return round2((Number(price) || 0) * (Number(pkg.profit) || 0) / 100); }
+
 // The seller object the dashboard keeps in localStorage (never the password).
 function publicSeller(v, token) {
+  var pkg = sellerPackage(v);
   return { id: v.id, name: v.name, email: v.email, phone: String(v.phone || ""), shopName: v.shopName,
            status: 1, shopStatus: truthyFlag(v.shop_status) ? 1 : 0, rating: clampRating(v.rating),
-           shopImage: String(v.shopImageURL || ""), token: token || String(v.token || "") };
+           shopImage: String(v.shopImageURL || ""), token: token || String(v.token || ""),
+           package: pkg.key, packageName: pkg.name, packageLimit: pkg.limit, packageLabel: pkg.label,
+           packageProfit: pkg.profit, packageExpires: pkg.expires };
 }
 
 // Store a hashed, expiring sign-in token on the seller's row so later requests
@@ -678,6 +760,8 @@ function sellerListProducts(b) {
 function sellerProductList(sellerId) {
   var cat = {}; readProducts(true).forEach(function (p) { cat[String(p.id)] = p; });
   var dq = sellerDeliveredQty(sellerId);
+  var me = readRows("sellers").filter(function (r) { return String(r.id) === String(sellerId); })[0] || {};
+  var pkg = sellerPackage(me);   // the seller's profit % comes from their package
   return readRows("sellerproducts").filter(function (r) {
     return r.id !== "" && String(r.seller_id) === String(sellerId);
   }).map(function (r) {
@@ -688,7 +772,7 @@ function sellerProductList(sellerId) {
       id: Number(r.id) || r.id, productId: Number(r.product_id) || r.product_id,
       name: String(p.name || r.name || ""),
       price: Number(p.price != null ? p.price : r.price) || 0,
-      profit: Number(p.sellerProfit != null ? p.sellerProfit : r.profit) || 0,
+      profit: packageProfit(Number(p.price != null ? p.price : r.price) || 0, pkg),
       qty: Math.max(0, bought - delivered), bought: bought, delivered: delivered,
       imageUrl: String(p.imageUrl || ""), status: String(r.status || "active")
     };
@@ -726,8 +810,15 @@ function sellerAddProducts(b) {
     if (!buy.length) return { ok: false, error: "Those products are no longer available." };
 
 
-    var mineRows = readRows("sellerproducts").filter(function (r) { return String(r.seller_id) === String(me.id); });
+    var mineRows = readRows("sellerproducts").filter(function (r) { return r.id !== "" && String(r.seller_id) === String(me.id); });
     var byPid = {}; mineRows.forEach(function (r) { byPid[String(r.product_id)] = r; });
+    // Package limit: how many different products the shop may hold.
+    var pkg = sellerPackage(me), adding = buy.filter(function (pid) { return !byPid[pid]; }).length;
+    if (pkg.limit > 0 && mineRows.length + adding > pkg.limit) {
+      var room = Math.max(0, pkg.limit - mineRows.length);
+      return { ok: false, limit: true, error: "Your " + pkg.name + " package allows up to " + pkg.limit + " products (you have " + mineRows.length + ")." +
+        (room ? " You can add " + room + " more." : "") + " Upgrade your package to add more products." };
+    }
 
     var sh = sheet("sellerproducts"), now = new Date().toISOString(), added = 0, updated = 0;
     buy.forEach(function (pid) {
@@ -780,7 +871,7 @@ function istNow() { return Utilities.formatDate(new Date(), "Asia/Kolkata", "yyy
 function round2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
 
 function sellerBalances(sellerId) {
-  var deposits = 0, withdraws = 0, guaranteeAdds = 0, pendingWithdraw = 0;
+  var deposits = 0, withdraws = 0, guaranteeAdds = 0, pendingWithdraw = 0, packages = 0;
   readRows("transactions").forEach(function (t) {
     if (String(t.seller_id) !== String(sellerId)) return;
     // Withdrawal requests still waiting for approval are reserved, so the
@@ -791,6 +882,7 @@ function sellerBalances(sellerId) {
     if (ty === "deposit") deposits += amt;
     else if (ty === "withdraw") withdraws += amt;
     else if (ty === "guarantee") guaranteeAdds += amt;
+    else if (ty === "package") packages += amt;   // package upgrades paid from the wallet
   });
   var w = readRows("wallet").filter(function (r) { return String(r.seller_id) === String(sellerId); })[0];
   var guaranteeBase = w ? Number(w.guarantee) || 0 : 0;
@@ -799,7 +891,7 @@ function sellerBalances(sellerId) {
   // wallet together with the seller's profit on them.
   var dv = sellerDelivered(sellerId), deliveredEarnings = dv.earnings, deliveredProfit = dv.profit;
   var orderPaid = sellerOrderPaid(sellerId);   // paid by the seller when moving orders to Processing
-  var walletMoney = round2(deposits - withdraws + deliveredEarnings + deliveredProfit - orderPaid);
+  var walletMoney = round2(deposits - withdraws + deliveredEarnings + deliveredProfit - orderPaid - packages);
   var guaranteeMoney = round2(guaranteeBase + guaranteeAdds);
   return {
     walletMoney: walletMoney,
@@ -810,7 +902,7 @@ function sellerBalances(sellerId) {
     guaranteeMoney: guaranteeMoney,
     totalVisitors: totalVisitors,
     totalProfit: round2(deliveredProfit),
-    totalEarnings: round2(deposits - withdraws + deliveredEarnings - orderPaid),
+    totalEarnings: round2(deposits - withdraws + deliveredEarnings - orderPaid - packages),
     orderPaid: round2(orderPaid),
     productCount: readRows("sellerproducts").filter(function (r) { return r.id !== "" && String(r.seller_id) === String(sellerId); }).length
   };
@@ -912,7 +1004,7 @@ function sellerWallet(b) {
     var txs = readRows("transactions").filter(function (r) { return r.id !== "" && String(r.seller_id) === String(me.id) && String(r.type) !== "purchase"; }).map(txPublic).reverse();
     txs = txs.concat(deliveredTxs(me.id), orderPayTxs(me.id)).sort(byDateDesc);   // + delivered earnings − order payments
     var prof = publicSeller(me, ""); delete prof.token;   // current shop details (rating, verified…) for the panel
-    return { ok: true, balances: sellerBalances(me.id), depositAddress: USDT_ADDRESS, transactions: txs, seller: prof };
+    return { ok: true, balances: sellerBalances(me.id), depositAddress: USDT_ADDRESS, transactions: txs, seller: prof, packages: packageList() };
   } catch (err) { return authErr(err); }
 }
 
@@ -1297,6 +1389,17 @@ function adminSaveVendor(p, meData) {
       if (rec.phone !== undefined && loginId(rec.phone) !== loginId(cur.phone)) rec.passwordHashPhone = "";   // re-linked on their next email sign-in
     }
   }
+  // Account package (set by staff/admin): silver / elite / premium + expiry date.
+  if (p.package !== undefined && p.package !== "") {
+    var pk = String(p.package).toLowerCase();
+    if (!pkgMap()[pk]) return { ok: false, error: "Unknown package." };
+    rec.package = pk;
+  }
+  if (p.packageExpires !== undefined) {
+    var pe = String(p.packageExpires || "").trim();
+    if (pe && !/^\d{4}-\d{2}-\d{2}$/.test(pe)) return { ok: false, error: "Enter a valid package expiry date." };
+    rec.package_expires = rec.package === pkgOrder()[0] ? "" : pe;
+  }
   if (p.txPasswordHash !== undefined && p.txPasswordHash !== "" && !validTxHash(p.txPasswordHash))
     return { ok: false, error: "The transaction password must be exactly 6 digits." };
   ensureColumns("sellers", SHEETS.sellers.headers);
@@ -1348,6 +1451,7 @@ function readSellers() {
     v.staffCode = String(v.staff_code || "");
     v.rating = clampRating(v.rating);
     v.frozen = truthyFlag(v.frozen);
+    var pkg = sellerPackage(v); v.package = pkg.key; v.packageName = pkg.name; v.package_expires = ymd(v.package_expires);
     return v;
   });
 }
@@ -1487,6 +1591,34 @@ function sellerOrderStatus(b) {
     if (!res.ok) return res;
     var r = orderRec(res.record); delete r.userId; delete r.createdBy;
     return { ok: true, order: r, paid: amount, balances: sellerBalances(me.id) };
+  } catch (err) { return authErr(err); }
+}
+
+// A seller upgrades their shop package, paying its price from the wallet
+// (transaction password required). Only to a HIGHER package; it's valid for the
+// package's days from today. The payment is an approved "package" transaction.
+function sellerUpgradePackage(b) {
+  try {
+    var me = requireSeller(b.token);
+    var key = String(b.package || "").toLowerCase(), want = pkgMap()[key], cur = sellerPackage(me), order = pkgOrder();
+    if (!want) return { ok: false, error: "Choose a package." };
+    if (order.indexOf(key) <= order.indexOf(cur.key)) return { ok: false, error: "You already have " + cur.name + " — choose a higher package." };
+    var pinErr = checkTxPassword(me, b.txPasswordHash);
+    if (pinErr) return pinErr;
+    var bal = sellerBalances(me.id);
+    if (bal.walletMoney < want.price)
+      return { ok: false, insufficient: true, error: "Insufficient wallet balance: " + want.name + " costs $" + want.price.toFixed(2) + " and your wallet has $" + bal.walletMoney.toFixed(2) + ". Please recharge your wallet." };
+    var now = new Date(), exp = Utilities.formatDate(new Date(now.getTime() + want.days * 864e5), "Asia/Kolkata", "yyyy-MM-dd");
+    if (want.price > 0) {
+      appendNamed("transactions", { id: nextId(sheet("transactions")), seller_id: me.id, type: "package", method: "wallet", amount: round2(want.price), currency: "$",
+        account: "", voucher: "", status: "approved", note: "Upgrade " + cur.name + " → " + want.name + " (until " + exp + ")", createdAt: now.toISOString(), updatedAt: now.toISOString() });
+    }
+    ensureColumns("sellers", ["package", "package_expires"]);
+    var res = saveRecord("sellers", { id: me.id, package: key, package_expires: exp }, function () { return ""; });
+    if (!res.ok) return res;
+    var v = readRows("sellers").filter(function (r) { return String(r.id) === String(me.id); })[0] || me;
+    var prof = publicSeller(v, ""); delete prof.token;
+    return { ok: true, seller: prof, balances: sellerBalances(me.id), paid: want.price };
   } catch (err) { return authErr(err); }
 }
 
@@ -2009,7 +2141,7 @@ function adminCall(b) {
       editOrder:       function () { return withLock(function () { return adminEditOrder(p, me.data); }); },
       deleteOrder:     function () { return withLock(function () { return adminDeleteOrder(p, me.data); }); },
       listCatalog:     function () { return { categories: readCategories(), vendors: adminSellerList(me.data), products: readProducts(true), banners: readBanners(true),
-                                                   staff: adminRole(me.data) === "staff" ? [] : staffDirectory() }; },
+                                                   staff: adminRole(me.data) === "staff" ? [] : staffDirectory(), packages: loadPackages().list }; },
       saveBanner:      function () { return withLock(function () { return saveBannerRec(p); }); },
       deleteBanner:    function () { return withLock(function () { return deleteBannerRec(p.id, p.matchUrl); }); },
       saveProduct:     function () { return withLock(function () { return saveProductRec(p); }); },
@@ -2024,6 +2156,8 @@ function adminCall(b) {
       updateTx:        function () { return withLock(function () { return adminUpdateTx(p); }); },
       setGuarantee:    function () { return withLock(function () { return adminSetGuarantee(p, me.data); }); },
       sellerBank:      function () { return adminSellerBank(p, me.data); },
+      listPackages:    function () { return { packages: loadPackages().list }; },
+      savePackage:     function () { return withLock(function () { return adminSavePackage(p); }); },
       saveSellerBank:  function () { return withLock(function () { return adminSaveSellerBank(p, me.data); }); },
       chatList:        function () { return adminChatList(me.data); },
       chatThread:      function () { return adminChatThread(p, me.data); },
