@@ -1232,7 +1232,15 @@ function adminAddDeposit(p, meData) {
   if (!s) return { ok: false, error: "Seller not found." };
   var type = (p.purpose === "guarantee") ? "guarantee" : (p.type === "withdraw" ? "withdraw" : "deposit");
   var method = (p.method === "bank" ? "bank" : "usdt"), account = String(p.account || "").trim().slice(0, 200), currency = CURRENCY_SYMBOL;
-  var note = String(p.note || "").trim().slice(0, 300);
+  var note = String(p.note || "").trim().slice(0, 300), status = "pending";
+  // Deposit currency (₹ or $) chosen in the admin panel.
+  if (type !== "withdraw" && (p.currency === "$" || p.currency === "₹")) currency = p.currency;
+  // A superadmin/manager may record a deposit as already approved (credits the
+  // wallet now) or rejected. Staff deposits always start pending.
+  if (type !== "withdraw" && (p.status === "approved" || p.status === "rejected")) {
+    if (adminRole(meData) === "staff") return { ok: false, error: "Only a manager or admin can approve or reject a deposit." };
+    status = p.status;
+  }
   if (type === "withdraw") {
     var bal = sellerBalances(sid), avail = bal.withdrawable;
     var why = "wallet $" + bal.walletMoney.toFixed(2) + " − guarantee $" + bal.guaranteeMoney.toFixed(2) + (bal.pendingWithdraw > 0 ? " − pending $" + bal.pendingWithdraw.toFixed(2) : "");
@@ -1249,7 +1257,7 @@ function adminAddDeposit(p, meData) {
   var now = new Date().toISOString(), sh = sheet("transactions");
   appendNamed("transactions", { id: nextId(sh), seller_id: sid, type: type, method: method,
     amount: round2(amount), currency: currency, account: account, voucher: "",
-    status: "pending", note: note.slice(0, 300), createdAt: now, updatedAt: now });
+    status: status, note: note.slice(0, 300), createdAt: now, updatedAt: now });
   return { ok: true };
 }
 

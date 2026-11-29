@@ -1448,22 +1448,40 @@ window.ADMIN = (function () {
     wirePayout(tx);
   }
 
-  // Staff/manager/admin records a deposit for a seller. It's created PENDING and
-  // a superadmin/manager still has to approve it on the Wallet Transaction page.
+  // Staff/manager/admin records a deposit for a seller, with its currency.
+  // A superadmin/manager can also set the status (Approved credits the wallet
+  // at once); staff deposits are always Pending until a manager/admin approves.
   function depositForm(id, name) {
+    var canStatus = can("updateTx");
+    var curOpts = [['₹', '₹ (INR)'], ['$', '$ (USD)']].map(function (o) { return '<option value="'+o[0]+'">'+o[1]+'</option>'; }).join('');
+    var stOpts = [['pending', 'Pending'], ['approved', 'Approved'], ['rejected', 'Rejected']].map(function (o) { return '<option value="'+o[0]+'">'+o[1]+'</option>'; }).join('');
+    var hints = {
+      pending: 'This deposit is created as <b>Pending</b>. A manager or admin must approve it before it credits the wallet.',
+      approved: 'An <b>Approved</b> deposit credits the wallet right away with this amount — enter it in USD ($).',
+      rejected: 'A <b>Rejected</b> deposit is only recorded — it doesn\'t change the wallet.'
+    };
     modal("Add deposit — " + name,
       '<div class="adm-form-cols">'+
         f("dAmt", "Amount", '<input id="dAmt" type="number" min="0.01" step="0.01" required value="">')+
+        f("dCur", "Currency", '<select id="dCur">'+curOpts+'</select>')+
         f("dMethod", "Method", '<select id="dMethod"><option value="usdt">USDT</option><option value="bank">Bank</option></select>')+
-        f("dNote", "Note (optional)", '<input id="dNote" type="text" maxlength="300" value="" placeholder="Reference / remark">')+
-      '</div><p class="adm-hint">This deposit is created as <b>Pending</b>. A manager or admin must approve it before it credits the wallet.</p>',
+        f("dStatus", "Status", canStatus ? '<select id="dStatus">'+stOpts+'</select>'
+                                         : '<select id="dStatus" disabled><option value="pending">Pending</option></select>')+
+        f("dNote", "Note (optional)", '<input id="dNote" type="text" maxlength="300" value="" placeholder="Reference / remark">', "full")+
+      '</div><p class="adm-hint" id="dHint">'+hints.pending+'</p>',
       async function () {
         var amt = Math.max(0, Number($("dAmt").value) || 0);
         if (!(amt > 0)) return "Enter a valid amount.";
-        var r = await api("addTx", { seller_id: id, type: "deposit", amount: amt, method: $("dMethod").value, note: $("dNote").value });
+        var st = canStatus ? $("dStatus").value : "pending";
+        var r = await api("addTx", { seller_id: id, type: "deposit", amount: amt, currency: $("dCur").value, status: st, method: $("dMethod").value, note: $("dNote").value });
         if (!r.ok) return r.error;
-        toast("Deposit added — pending approval"); route();
+        toast(st === "approved" ? "Deposit added — wallet credited" : st === "rejected" ? "Deposit added as rejected" : "Deposit added — pending approval"); route();
       });
+    // Approved deposits credit the wallet in USD, so switch the currency to $.
+    $("dStatus").onchange = function () {
+      $("dHint").innerHTML = hints[this.value] || hints.pending;
+      if (this.value === "approved") $("dCur").value = "$";
+    };
   }
 
   /* ------------------------------ Packages ------------------------------ */

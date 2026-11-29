@@ -111,8 +111,18 @@
   // show on refresh without signing in again.
   function applyProfile(p) {
     if (!p || !session) return;
-    if (p.package) { session = Object.assign({}, session, { package: p.package, packageName: p.packageName, packageLimit: p.packageLimit,
-      packageLabel: p.packageLabel, packageProfit: p.packageProfit, packageExpires: p.packageExpires }); paintPackage(); }
+    if (p.package) {
+      var pctBefore = session.packageProfit + "|" + session.package;
+      session = Object.assign({}, session, { package: p.package, packageName: p.packageName, packageLimit: p.packageLimit,
+        packageLabel: p.packageLabel, packageProfit: p.packageProfit, packageExpires: p.packageExpires }); paintPackage();
+      // Package (or its profit %) changed — e.g. upgraded, or set/edited by an
+      // admin: show every product's profit at the new % straight away.
+      if (pctBefore !== p.packageProfit + "|" + p.package) {
+        if (store.loaded) { renderStore(); renderSelPanel(); }
+        mine.loaded = false;
+        if ($("viewProducts") && !$("viewProducts").hidden) ensureMyProducts();
+      }
+    }
     var before = JSON.stringify([session.shopName, session.name, session.email, session.phone, session.rating, session.shopStatus, session.shopImage]);
     session = Object.assign({}, session, p, { token: session.token });
     if (window.SELLER && SELLER.save) SELLER.save(session);
@@ -127,10 +137,19 @@
     { key: "elite", name: "Elite Shop", limit: 600, label: "600", profit: 35, price: 500 },
     { key: "premium", name: "Premium Shop", limit: 0, label: "1500+", profit: 45, price: 2000 }];
   function pkgList() { return (wallet.data && wallet.data.packages && wallet.data.packages.length) ? wallet.data.packages : PKG_DEFAULT; }
-  function pkgPct() { var n = session && Number(session.packageProfit); return isFinite(n) && n > 0 ? n : null; }
+  // The seller's profit % from their package. Until the server's value arrives,
+  // use their package from the list (or the free plan) — never the old fixed
+  // per-product profit.
+  function pkgPct() {
+    var n = session && session.packageProfit !== "" && session.packageProfit != null ? Number(session.packageProfit) : NaN;
+    if (isFinite(n) && n >= 0) return n;
+    var list = pkgList(), key = session && session.package;
+    for (var i = 0; i < list.length; i++) if (list[i].key === key) return Number(list[i].profit) || 0;
+    return Number(list[0].profit) || 0;
+  }
   // The seller's profit on a catalog product: price × their package % (the
   // server uses the same rule for their shop and orders).
-  function profitOf(p) { var pct = pkgPct(); return pct != null ? Math.round((Number(p.price) || 0) * pct) / 100 : (Number(p.sellerProfit) || 0); }
+  function profitOf(p) { return Math.round((Number(p.price) || 0) * pkgPct()) / 100; }
   function paintPackage() {
     if (!session || !$("pkgName")) return;
     var used = wallet.data && wallet.data.balances ? Number(wallet.data.balances.productCount) || 0 : null;
@@ -1380,6 +1399,12 @@
     // Wallet action buttons + live balances on the dashboard
     if ($("wlWithdraw")) $("wlWithdraw").addEventListener("click", openWithdraw);
     if ($("pkgUpgrade")) $("pkgUpgrade").addEventListener("click", openPackages);
+    // Menu: "Spread Packages" opens the same upgrade popup.
+    if ($("navSpread")) $("navSpread").addEventListener("click", function (e) {
+      e.preventDefault();
+      var sh = document.querySelector(".sd-open"); if (sh) sh.classList.remove("sd-open");   // close the mobile menu
+      openPackages();
+    });
     paintPackage();
     if ($("wlRecharge")) $("wlRecharge").addEventListener("click", function () { openRecharge("deposit"); });
     // Guarantee Recharge: kept for layout only (guarantee money is set by staff) — no action.
