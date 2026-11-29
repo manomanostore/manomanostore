@@ -376,15 +376,20 @@
 
   function filteredStore() {
     var q = ($("stSearch").value || "").trim().toLowerCase();
-    var cat = $("stCat").value, stock = $("stStock").value;
-    return store.products.filter(function (p) {
+    var cat = $("stCat").value, sort = ($("stSort") && $("stSort").value) || "rel";
+    var list = store.products.filter(function (p) {
       if (cat && String(p.cat_id) !== String(cat)) return false;
-      var inStock = inStockOf(p);
-      if (stock === "in" && !inStock) return false;
-      if (stock === "out" && inStock) return false;
       if (q && String(p.name || "").toLowerCase().indexOf(q) < 0) return false;
       return true;
     });
+    // Sort like the shop: relevance (catalog order), price, rating, discount %.
+    var price = function (p) { return Number(p.price) || 0; };
+    var disc = function (p) { var o = Number(p.oldPrice) || 0, n = price(p); return o > n && o > 0 ? (o - n) / o : 0; };
+    if (sort === "price-asc") list.sort(function (a, b) { return price(a) - price(b); });
+    else if (sort === "price-desc") list.sort(function (a, b) { return price(b) - price(a); });
+    else if (sort === "rating") list.sort(function (a, b) { return (Number(b.rating) || 0) - (Number(a.rating) || 0); });
+    else if (sort === "disc") list.sort(function (a, b) { return disc(b) - disc(a); });
+    return list;
   }
 
   // Product lists show 10 per page (no total count shown to sellers).
@@ -1317,7 +1322,7 @@
       a.addEventListener("click", function (e) { e.preventDefault(); switchView(a.getAttribute("data-view")); });
     });
     // Storehouse filters + selection
-    ["stSearch", "stCat", "stStock"].forEach(function (id) {
+    ["stSearch", "stCat", "stSort"].forEach(function (id) {
       var el = $(id); if (el) el.addEventListener(id === "stSearch" ? "input" : "change", function () { store.page = 1; renderStore(); });
     });
     // page buttons under the product lists
