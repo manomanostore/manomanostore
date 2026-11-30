@@ -267,7 +267,12 @@
   .sd-ord-row .sd-ord-v{font-size:18px;font-weight:800;margin-left:auto}
 
   .sd-pkg .sd-pkg-top{display:flex;align-items:center;gap:12px;padding:14px;border-radius:14px;background:linear-gradient(135deg,#17203a,#2b3a63);color:#fff;margin-bottom:12px}
-  .sd-pkg .sd-pkg-top .sd-pkg-ic{width:40px;height:40px;border-radius:11px;background:rgba(255,255,255,.14);display:flex;align-items:center;justify-content:center}
+  /* Package logo: same colours as the upgrade popup (silver / elite / premium).
+     The icon has a fixed size so iOS Safari doesn't shrink it to nothing. */
+  .sd-pkg .sd-pkg-top .sd-pkg-ic{width:40px;height:40px;min-width:40px;flex:none;border-radius:11px;background:linear-gradient(135deg,#64748b,#94a3b8);display:flex;align-items:center;justify-content:center;box-shadow:0 4px 12px rgba(0,0,0,.25)}
+  .sd-pkg .sd-pkg-top .sd-pkg-ic svg{width:22px;height:22px;min-width:22px;flex:none;display:block;fill:none;stroke:#fff}
+  .sd-pkg .sd-pkg-top .sd-pkg-ic.elite{background:linear-gradient(135deg,#7b4dff,#b06bff)}
+  .sd-pkg .sd-pkg-top .sd-pkg-ic.premium{background:linear-gradient(135deg,#f59e0b,#f97316)}
   .sd-pkg .sd-pkg-top small{opacity:.7;font-size:11px;display:block}
   .sd-pkg .sd-pkg-top b{font-size:16px}
   .sd-pkg .sd-pkg-line{display:flex;justify-content:space-between;font-size:13px;padding:7px 0;border-bottom:1px dashed var(--line);color:#56617a}
@@ -856,7 +861,7 @@
         <div class="sd-panel sd-pkg">
           <div class="sd-phead"><div><h3 data-i18n="sd.purchased">Purchased Package</h3></div></div>
           <div class="sd-pkg-top">
-            <span class="sd-pkg-ic"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.7"><path d="M21 16V8l-9-5-9 5v8l9 5z"/><path d="M3.3 7.3 12 12l8.7-4.7"/></svg></span>
+            <span class="sd-pkg-ic" id="pkgIc"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16V8l-9-5-9 5v8l9 5z"/><path d="M3.3 7.3 12 12l8.7-4.7M12 12v9"/></svg></span>
             <div><small data-i18n="sd.current">Current Package</small><b id="pkgName">Silver Shop</b></div>
           </div>
           <div class="sd-pkg-line"><span data-i18n="sd.uploadlimit">Products add Limit</span><b id="pkgLimit">0 / 200</b></div>
@@ -1042,6 +1047,6 @@
 <script src="js/auth.js?v=20261127zi"></script>
 <script src="js/login.js?v=20261129a"></script>
 <script src="js/chat.js?v=20261128v"></script>
-<script src="js/seller-dashboard.js?v=20261129x"></script>
+<script src="js/seller-dashboard.js?v=20261130a"></script>
 </body>
 </html>

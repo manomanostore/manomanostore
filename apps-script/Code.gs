@@ -1306,11 +1306,14 @@ function ensureWalletVisitorColumn() {
 // their own staff code. Secrets (password / sign-in token hashes) never leave
 // the server — just whether a password is set.
 function adminSellerList(meData) {
+  var nProducts = {};   // products each seller has added to their shop
+  readRows("sellerproducts").forEach(function (r) { if (r.id !== "") nProducts[String(r.seller_id)] = (nProducts[String(r.seller_id)] || 0) + 1; });
   return walletScope(meData).sellers.map(function (v) {
     var out = {};
     Object.keys(v).forEach(function (k) { if (k !== "passwordHash" && k !== "passwordHashPhone" && k !== "tokenHash" && k !== "tokenExpires" && k !== "txPasswordHash") out[k] = v[k]; });
     out.hasPassword = !!String(v.passwordHash || "");
     out.hasTxPassword = !!String(v.txPasswordHash || "");
+    out.productCount = nProducts[String(v.id)] || 0;
     return out;
   });
 }
@@ -2152,7 +2155,10 @@ function adminCall(b) {
                                                    staff: adminRole(me.data) === "staff" ? [] : staffDirectory(), packages: loadPackages().list }; },
       saveBanner:      function () { return withLock(function () { return saveBannerRec(p); }); },
       deleteBanner:    function () { return withLock(function () { return deleteBannerRec(p.id, p.matchUrl); }); },
-      saveProduct:     function () { return withLock(function () { return saveProductRec(p); }); },
+      saveProduct:     function () {
+                         // Staff may edit existing products but not add new ones.
+                         if (!p.id && adminRole(me.data) === "staff") return { ok: false, error: "Only a manager or admin can add new products." };
+                         return withLock(function () { return saveProductRec(p); }); },
       deleteProduct:   function () { return withLock(function () { return deleteProductRec(p.id); }); },
       saveCategory:    function () { return withLock(function () { return saveCategoryRec(p); }); },
       deleteCategory:  function () { return withLock(function () { return deleteCategoryRec(p.id); }); },

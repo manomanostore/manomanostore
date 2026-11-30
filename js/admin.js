@@ -15,7 +15,7 @@ window.ADMIN = (function () {
   var ADMIN_ROLES = ["superadmin", "manager", "staff"];
   // Mirror of PERMS in Code.gs (the server enforces these; here we just hide UI).
   var OP_PERM = {
-    deleteProduct: ["superadmin", "manager"], saveCategory: ["superadmin", "manager"],
+    deleteProduct: ["superadmin", "manager"], addProduct: ["superadmin", "manager"], saveCategory: ["superadmin", "manager"],
     deleteCategory: ["superadmin", "manager"], saveVendor: ADMIN_ROLES,
     deleteVendor: ["superadmin", "manager"], importCatalog: ["superadmin", "manager"],
     saveBanner: ["superadmin", "manager"], deleteBanner: ["superadmin", "manager"],
@@ -282,7 +282,11 @@ window.ADMIN = (function () {
   function toggleBell() {
     var m = $("admBellMenu"); if (!m) return;
     var show = m.hidden; m.hidden = !show;
-    if (show) { _unread = 0; paintBell(); }
+    if (show) {
+      // Phones: the panel spans the screen just under the bell (see admin.css).
+      var b = $("admBell"); if (b) m.style.setProperty("--bell-top", Math.round(b.getBoundingClientRect().bottom + 10) + "px");
+      _unread = 0; paintBell();
+    }
   }
   function paintBell() {
     var dot = $("admBellDot"); if (dot) { dot.hidden = _unread <= 0; dot.textContent = _unread > 9 ? "9+" : String(_unread); }
@@ -294,10 +298,11 @@ window.ADMIN = (function () {
       : '<div class="adm-bell-head">Notifications</div><div class="adm-bell-empty">No new notifications.</div>';
   }
   function announceTx(t) {
-    var kind = t.type === "withdraw" ? "withdrawal" : t.type === "guarantee" ? "guarantee" : "deposit";
+    var kind = t.type === "withdraw" ? "withdrawal" : t.type === "guarantee" ? "guarantee" : t.type === "package" ? "package upgrade" : "deposit";
     var amt = (t.currency || "") + Number(t.amount).toFixed(2);
-    var text = "New " + kind + " request from " + (t.sellerName || "a seller") + ", " + amt;
-    _notes.unshift({ title: (t.sellerName || "Seller") + " — " + cap(kind), sub: amt + " · " + (t.method || "").toUpperCase() });
+    var text = t.type === "package" ? (t.sellerName || "A seller") + " upgraded their package, " + amt
+                                    : "New " + kind + " request from " + (t.sellerName || "a seller") + ", " + amt;
+    _notes.unshift({ title: (t.sellerName || "Seller") + " — " + cap(kind), sub: amt + " · " + (t.type === "package" ? (t.note || "Paid from wallet") : (t.method || "").toUpperCase()) });
     _unread++;
     paintBell();
     toast(text);
@@ -714,11 +719,11 @@ window.ADMIN = (function () {
     if (!cat.products.length) {
       $("admView").innerHTML =
         '<div class="adm-toolbar"><span class="adm-count">0 products</span>'+
-          '<button class="btn btn-primary adm-btn" type="button" id="addProd">'+svg("plus")+' Add product</button></div>'+
+          (can("addProduct") ? '<button class="btn btn-primary adm-btn" type="button" id="addProd">'+svg("plus")+' Add product</button>' : '')+'</div>'+
         '<section class="adm-card">'+empty("No products yet",
           cat.categories.length ? "Add your first product below, or import the sample catalog."
                                 : "Add a category first (Categories), then add products here.",
-          '<button class="btn btn-primary" type="button" id="addProd0">'+svg("plus")+' Add product</button>'+
+          (can("addProduct") ? '<button class="btn btn-primary" type="button" id="addProd0">'+svg("plus")+' Add product</button>' : '')+
           (can("importCatalog") ? ' <button class="btn btn-ghost" type="button" id="importBtn">Import sample catalog</button>' : ''))+'</section>';
       var openAdd = function () {
         if (!cat.categories.length) { toast("Add a category first, then add products.", true); return; }
@@ -768,14 +773,14 @@ window.ADMIN = (function () {
           return '<option value="'+esc(c.id)+'"'+(pf.cat === String(c.id) ? " selected" : "")+'>'+esc(c.name)+'</option>'; }).join("")+'</select>'+
         '<select id="pfStatus" aria-label="Status"><option value="">Any status</option><option value="active"'+(pf.status === "active" ? " selected" : "")+'>Active</option><option value="hidden"'+(pf.status === "hidden" ? " selected" : "")+'>Hidden</option></select>'+
         '<span class="adm-count" id="prodCount"></span>'+
-        '<button class="btn btn-primary adm-btn" type="button" id="addProd">'+svg("plus")+' Add product</button>'+
+        (can("addProduct") ? '<button class="btn btn-primary adm-btn" type="button" id="addProd">'+svg("plus")+' Add product</button>' : '')+
       '</div>'+
       '<section class="adm-card adm-flush" id="prodBox"></section>';
     draw();
     $("pfQ").oninput = function () { pf.q = this.value; prodPage = 1; draw(); };
     $("pfCat").onchange = function () { pf.cat = this.value; prodPage = 1; draw(); };
     $("pfStatus").onchange = function () { pf.status = this.value; prodPage = 1; draw(); };
-    $("addProd").onclick = function () { productForm(null); };
+    if ($("addProd")) $("addProd").onclick = function () { productForm(null); };
     $("prodBox").addEventListener("click", async function (e) {
       var b = e.target.closest("button"); if (!b) return;
       if (b.dataset.opage) { if (!b.disabled) { prodPage = Number(b.dataset.opage) || 1; draw(); $("prodBox").scrollIntoView({ behavior: "smooth", block: "start" }); } return; }
@@ -1132,13 +1137,14 @@ window.ADMIN = (function () {
         (role() === "staff" && myStaffCode() ? ' · registered with your code <b class="adm-okey">'+esc(myStaffCode())+'</b>' : '')+'</span>'+
         '<button class="btn btn-primary adm-btn" type="button" id="addVen">'+svg("plus")+' Add seller</button></div>'+
       '<section class="adm-card adm-flush">'+(list.length ?
-        '<div class="adm-table-wrap"><table class="adm-table"><thead><tr><th>Shop</th><th>Contact</th><th>Products</th><th>Login</th><th>Shop</th><th class="r">Actions</th></tr></thead><tbody>'+
+        '<div class="adm-table-wrap"><table class="adm-table"><thead><tr><th>Shop</th><th>Contact</th><th>Package</th><th>Products</th><th>Login</th><th>Shop</th><th class="r">Actions</th></tr></thead><tbody>'+
         list.map(function (v) {
           var canLogin = v.status === "active", shopOk = v.shopStatus === "verified", sc = codeOf(v), sn = sc ? staffName(sc) : "";
           return '<tr><td><div class="adm-cell-main">'+esc(v.shopName || v.name)+'</div><div class="adm-cell-sub">#'+esc(v.id)+(sc ? ' · '+(sn ? esc(sn)+' · ' : 'code ')+esc(sc) : ' · no staff')+'</div>'+
               (v.hasPassword === false ? '<div class="adm-cell-sub" style="color:#b45309">No password — can\'t sign in yet</div>' : '')+'</td>'+
             '<td><div class="adm-cell-main">'+esc(v.name || '—')+'</div>'+(v.email ? '<div class="adm-cell-sub"><a class="adm-link" href="mailto:'+esc(v.email)+'">'+esc(v.email)+'</a></div>' : '')+(v.phone?'<div class="adm-cell-sub">'+esc(v.phone)+'</div>':'')+'</td>'+
-            '<td>'+(count[String(v.id)] || 0)+'</td>'+
+            '<td>'+pkgCell(v)+'</td>'+
+            '<td>'+(v.productCount != null ? v.productCount : (count[String(v.id)] || 0))+'</td>'+
             '<td>'+(v.frozen ? pill("frozen", "blocked") : pill(canLogin ? "active" : "pending"))+'</td>'+
             '<td>'+pill(shopOk ? "verified" : "unverified")+'</td>'+
             '<td class="r"><div class="adm-actions">'+
@@ -1166,6 +1172,17 @@ window.ADMIN = (function () {
         catalogChanged(); toast("Seller deleted"); route();
       }
     };
+  }
+  // Sellers list: the seller's account package as a coloured badge (free /
+  // middle / top plan, like the seller dashboard) with its expiry date.
+  function pkgCell(v) {
+    var list = (catalog && catalog.packages) || [], key = v.package || (list[0] && list[0].key) || "silver", idx = 0;
+    list.forEach(function (p, i) { if (p.key === key) idx = i; });
+    var tone = idx === 0 ? "base" : idx === list.length - 1 ? "top" : "mid";
+    var name = v.packageName || (list[idx] && list[idx].name) || cap(key);
+    var exp = String(v.package_expires || "").slice(0, 10);
+    return '<span class="adm-pkgpill '+tone+'">'+svg("pkg", 13)+esc(name)+'</span>'+
+      '<div class="adm-cell-sub">'+(idx === 0 ? "Free plan" : exp ? "Until "+esc(exp) : "No expiry")+'</div>';
   }
   function vendorForm(v) {
     var isNew = !v; v = v || { shopName: "", name: "", email: "", phone: "", status: "pending", shopStatus: "unverified" };

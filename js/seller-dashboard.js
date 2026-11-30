@@ -155,6 +155,10 @@
     var used = wallet.data && wallet.data.balances ? Number(wallet.data.balances.productCount) || 0 : null;
     var label = session.packageLabel || (session.packageLimit ? String(session.packageLimit) : "200");
     $("pkgName").textContent = session.packageName || "Silver Shop";
+    // Logo colour follows the package's place in the list: free / middle / top.
+    var ic = $("pkgIc"), list = pkgList(), idx = 0;
+    for (var i = 0; i < list.length; i++) if (list[i].key === session.package) idx = i;
+    if (ic) ic.className = "sd-pkg-ic" + (idx === 0 ? "" : idx === list.length - 1 ? " premium" : " elite");
     $("pkgLimit").textContent = (used != null ? used + " / " : "") + label;
     $("pkgProfit").textContent = (session.packageProfit || 20) + "%";
     $("pkgExpires").textContent = session.packageExpires || T("sd.noexpiry");

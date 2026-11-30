@@ -39,6 +39,12 @@ body.admin-body{display:block;min-height:100vh;background:#f2f4f8}
 .adm-bell-dot{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;padding:0 4px;border-radius:999px;background:#e5484d;color:#fff;font-size:11px;font-weight:800;display:grid;place-items:center;border:2px solid var(--card,#fff)}
 .adm-bell-menu{position:absolute;right:0;top:calc(100% + 8px);width:300px;max-width:84vw;background:var(--card,#fff);border:1px solid var(--line);border-radius:14px;box-shadow:0 20px 50px rgba(16,24,48,.22);padding:6px;z-index:60;max-height:60vh;overflow-y:auto}
 .adm-bell-menu[hidden]{display:none}
+/* Phones: the bell sits mid-header, so a 300px panel anchored to it ran off the
+   left edge. Show it full width under the header instead. */
+@media (max-width:820px){
+  .adm-bell-menu{position:fixed;left:12px;right:12px;top:var(--bell-top,76px);width:auto;max-width:none;max-height:min(70vh,520px)}
+  .adm-bell-main,.adm-bell-sub{overflow-wrap:anywhere}
+}
 .adm-bell-head{font-size:12px;font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:.4px;padding:8px 10px 6px}
 .adm-bell-item{padding:9px 10px;border-radius:10px}
 .adm-bell-item:hover{background:#f4f7fc}
@@ -524,3 +530,9 @@ a.adm-kpi:hover{transform:translateY(-2px);box-shadow:var(--shadow-lg)}
 .adm-copy:hover{color:#2f6df6;text-decoration:underline dotted}
 .adm-modal-foot .btn-primary:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
 @media(max-width:560px){.adm-payout.edit{grid-template-columns:1fr}}
+
+/* Sellers list: package badge */
+.adm-pkgpill{display:inline-flex;align-items:center;gap:5px;padding:3px 10px 3px 8px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap;color:#fff;background:linear-gradient(135deg,#64748b,#94a3b8)}
+.adm-pkgpill svg{flex:none}
+.adm-pkgpill.mid{background:linear-gradient(135deg,#7b4dff,#b06bff)}
+.adm-pkgpill.top{background:linear-gradient(135deg,#f59e0b,#f97316)}
