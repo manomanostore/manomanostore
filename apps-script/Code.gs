@@ -43,10 +43,10 @@ var ADMIN_PASSWORD = "";
 // Must match PEPPER in js/auth.js — passwords are hashed the same way in both.
 var PASSWORD_PEPPER = "toolnest.v1";
 
-// No automatic logout: sign-ins last until the person clicks "Log out"
-// (10 years is effectively forever, but keeps the expiry column a real date).
-var ADMIN_TOKEN_HOURS = 24 * 365 * 10;
-var SELLER_TOKEN_HOURS = 24 * 365 * 10;
+// Sign-ins (admin / manager / staff / seller) last 2 hours, then the person
+// signs in again. Each sign-in is its own row in the Sessions sheet, so one
+// account can be signed in on several devices at the same time.
+var SESSION_HOURS = 2;
 
 // TRC20 USDT address sellers send offline wallet deposits to (shown on the
 // recharge screen). Change this to your own address.
@@ -112,6 +112,8 @@ var SHEETS = {
                 textCols: ["cartId","productId"] },
   banners:    { name: "Banners",    headers: ["id","image_url","order","status"] },
   sellerproducts: { name: "SellerProducts", headers: ["id","seller_id","product_id","name","price","profit","qty","status","createdAt","updatedAt"] },
+  sessions:     { name: "Sessions",     headers: ["id","kind","user_id","tokenHash","createdAt","expiresAt"],
+                  textCols: ["tokenHash","createdAt","expiresAt"] },
   wallet:       { name: "Wallet",       headers: ["id","seller_id","guarantee","total_visitor","updatedAt"] },
   packages:     { name: "Packages",     headers: ["id","key","name","product_limit","limit_label","profit","price","days","sort","updatedAt"] },
   transactions: { name: "Transactions", headers: ["id","seller_id","type","method","amount","currency","account","voucher","status","note","createdAt","updatedAt"] },
@@ -189,6 +191,7 @@ function doPost(e) {
       case "getOrders":     return json({ ok: true, orders: getOrders(body.userId) });
       case "logVisit":      return json(logVisit(body));
       case "adminLogin":    return json(withLock(function () { return adminLogin(body); }));
+      case "logout":        return json(withLock(function () { return logoutSession(body); }));
       case "admin":         return json(adminCall(body));
       default:              return json({ ok: false, error: "Unknown action: " + action });
     }
@@ -532,13 +535,12 @@ function sellerLogin(b) {
   if (truthyFlag(v.frozen)) return { ok: false, frozen: true, error: FROZEN_MSG };
   if (!truthyFlag(v.status))
     return { ok: false, error: "Your shop is pending review. You can sign in once a staff member approves it." };
-  ensureColumns("sellers", ["tokenHash", "tokenExpires"]);   // so the token can be stored even if initSheets wasn't run
   var token = Utilities.getUuid() + Utilities.getUuid();
-  setSellerToken(v.id, token);
+  var expires = createSession("seller", v.id, token);   // one more device; other sign-ins stay valid
   // Signed in by email but mobile sign-in isn't linked yet → the browser (which
   // has the password right now) sends the mobile-salted hash via sellerLinkPhone.
   var linkPhone = !!(byEmail && loginId(v.phone).length >= 6 && !v.passwordHashPhone);
-  return { ok: true, token: token, seller: publicSeller(v, token), linkPhone: linkPhone };
+  return { ok: true, token: token, expires: expires, seller: publicSeller(v, token), linkPhone: linkPhone };
 }
 
 // Store the mobile-salted password hash (enables sign-in with the mobile). The
@@ -611,29 +613,51 @@ function publicSeller(v, token) {
            packageProfit: pkg.profit, packageExpires: pkg.expires };
 }
 
-// Store a hashed, expiring sign-in token on the seller's row so later requests
-// (e.g. profile updates) can be authenticated without the password.
-function setSellerToken(id, token) {
-  var now = new Date();
-  saveRecord("sellers", {
-    id: id, tokenHash: sha256(token),
-    tokenExpires: new Date(now.getTime() + SELLER_TOKEN_HOURS * 3600 * 1000).toISOString()
-  }, function () { return ""; });
+/* ------------------------------ Sessions ---------------------------------
+   One row per sign-in: kind ("admin" / "seller"), the account's id, the
+   SHA-256 of the random token (the token itself is never stored) and when it
+   expires (SESSION_HOURS after sign-in). Signing in on another device adds a
+   row and leaves the others alone, so several devices work at once. Expired
+   rows are cleared out whenever someone signs in. Call inside withLock. */
+function createSession(kind, userId, token) {
+  var sh = sheet("sessions"), now = new Date();
+  purgeSessions(function (r) { return !(new Date(r.expiresAt) > now); });
+  var exp = new Date(now.getTime() + SESSION_HOURS * 3600 * 1000).toISOString();
+  appendNamed("sessions", { id: nextId(sh), kind: kind, user_id: userId, tokenHash: sha256(String(token)), createdAt: now.toISOString(), expiresAt: exp });
+  return exp;
+}
+// The account id behind a token (throws AUTH: … when unknown or expired).
+function sessionUser(kind, token) {
+  if (!token) throw new Error("AUTH: Please sign in again.");
+  var h = sha256(String(token));
+  var row = readRows("sessions").filter(function (r) { return r.kind === kind && String(r.tokenHash) === h; })[0];
+  if (!row) throw new Error("AUTH: Your session is no longer valid. Please sign in again.");
+  if (!(new Date(row.expiresAt) > new Date())) throw new Error("AUTH: Your session expired. Please sign in again.");
+  return String(row.user_id);
+}
+// "Log out" on one device: drop just that sign-in (other devices stay signed in).
+function logoutSession(b) {
+  var h = b && b.token ? sha256(String(b.token)) : "";
+  if (h) purgeSessions(function (r) { return String(r.tokenHash) === h; });
+  return { ok: true };
+}
+// Sign an account out on every device (e.g. a new password was set for them).
+function endSessions(kind, userId) {
+  purgeSessions(function (r) { return r.kind === kind && String(r.user_id) === String(userId); });
+}
+// Delete the session rows matching `drop` (bottom-up so row numbers stay valid).
+function purgeSessions(drop) {
+  var sh = sheet("sessions"), rows = readRows("sessions");
+  for (var i = rows.length - 1; i >= 0; i--) if (rows[i].id === "" || drop(rows[i])) sh.deleteRow(i + 2);
 }
 
 // Resolve a seller from their sign-in token (throws AUTH: … when invalid/expired).
 function requireSeller(token) {
-  if (!token) throw new Error("AUTH: Please sign in again.");
-  var h = sha256(String(token)), rows = readRows("sellers");
-  for (var i = 0; i < rows.length; i++) {
-    if (rows[i].tokenHash && String(rows[i].tokenHash) === h) {
-      if (!rows[i].tokenExpires || new Date(rows[i].tokenExpires) < new Date())
-        throw new Error("AUTH: Your session expired. Please sign in again.");
-      if (truthyFlag(rows[i].frozen)) throw new Error("AUTH: " + FROZEN_MSG);   // frozen while signed in
-      return rows[i];
-    }
-  }
-  throw new Error("AUTH: Your session is no longer valid. Please sign in again.");
+  var id = sessionUser("seller", token);
+  var me = readRows("sellers").filter(function (r) { return r.id !== "" && String(r.id) === id; })[0];
+  if (!me) throw new Error("AUTH: Your session is no longer valid. Please sign in again.");
+  if (truthyFlag(me.frozen)) throw new Error("AUTH: " + FROZEN_MSG);   // frozen while signed in
+  return me;
 }
 
 // Seller edits their own profile (name, phone, shop name) and optionally a new
@@ -1357,7 +1381,7 @@ function adminSaveVendor(p, meData) {
   if (p.passwordHash) {
     rec.passwordHash = String(p.passwordHash);
     rec.passwordHashPhone = p.passwordHashPhone ? String(p.passwordHashPhone) : "";   // mobile sign-in for sellers with email + mobile
-    rec.tokenHash = ""; rec.tokenExpires = "";   // new password set by staff → signed out everywhere
+    if (p.id) endSessions("seller", p.id);   // new password set by staff → signed out on every device
   }
   // Freeze / unfreeze the account (frozen sellers can't sign in; open sessions end).
   if (p.frozen !== undefined) {
@@ -2018,23 +2042,22 @@ function adminLogin(b) {
     return { ok: false, error: "This admin account is disabled." };
   var token = Utilities.getUuid() + Utilities.getUuid(), now = new Date();
   var data = padRow(row.data, "users");
-  data[A.tokenHash] = sha256(token);
-  data[A.tokenExp] = new Date(now.getTime() + ADMIN_TOKEN_HOURS * 3600 * 1000).toISOString();
   data[A.lastLogin] = now.toISOString();
   writeAdminRow(sh, row.index, data);
-  return { ok: true, token: token, expires: data[A.tokenExp], admin: publicAdmin(data) };
+  var expires = createSession("admin", data[A.id], token);   // one more device; other sign-ins stay valid
+  return { ok: true, token: token, expires: expires, admin: publicAdmin(data) };
 }
 
 function requireAdmin(token) {
   if (!token) throw new Error("AUTH: Please sign in to the admin panel.");
-  var h = sha256(String(token));
+  var id;
+  try { id = sessionUser("admin", token); }
+  catch (e) { throw new Error(/expired/.test(e.message) ? "AUTH: Your admin session expired. Please sign in again." : "AUTH: Your admin session is no longer valid. Please sign in again."); }
   var rows = sheet("users").getDataRange().getValues();
   for (var i = 1; i < rows.length; i++) {
-    if (String(rows[i][A.tokenHash]) === h) {
+    if (rows[i][A.id] !== "" && String(rows[i][A.id]) === id) {
       if (String(rows[i][A.status]) === "disabled")
         throw new Error("AUTH: This admin account was disabled.");
-      if (!rows[i][A.tokenExp] || new Date(rows[i][A.tokenExp]) < new Date())
-        throw new Error("AUTH: Your admin session expired. Please sign in again.");
       return { index: i + 1, data: rows[i] };
     }
   }
@@ -2107,11 +2130,12 @@ function adminSave(p, me) {
     if (["active", "disabled"].indexOf(p.status) < 0) return { ok: false, error: "Invalid status." };
     if (isMe && p.status === "disabled") return { ok: false, error: "You can't disable your own account." };
     data[A.status] = p.status;
-    if (p.status === "disabled") { data[A.tokenHash] = ""; data[A.tokenExp] = ""; }
+    if (p.status === "disabled") endSessions("admin", data[A.id]);
   }
   if (p.passwordHash) {
     if (isMe) return { ok: false, error: "Use “Change my password” for your own account." };
-    data[A.hash] = p.passwordHash; data[A.tokenHash] = ""; data[A.tokenExp] = "";
+    data[A.hash] = p.passwordHash;
+    endSessions("admin", data[A.id]);   // new password → signed out on every device
   }
   data[A.updated] = now;
   writeAdminRow(sh, idx, data);
@@ -2655,8 +2679,9 @@ function createAdmin() {
   var sh = sheet("users"), row = findAdmin(sh, u), now = new Date().toISOString();
   if (row) {
     var data = padRow(row.data, "users");
-    data[A.hash] = hash; data[A.status] = "active"; data[A.updated] = now; data[A.tokenHash] = ""; data[A.tokenExp] = "";
+    data[A.hash] = hash; data[A.status] = "active"; data[A.updated] = now;
     writeAdminRow(sh, row.index, data);
+    endSessions("admin", data[A.id]);
     SpreadsheetApp.getActive().toast("Password reset for admin '" + u + "'. Now clear ADMIN_PASSWORD and Save.");
   } else {
     appendRowAsText(sh, [nextId(sh), u, "Administrator", hash, "superadmin", "active", now, now, "", "", "", genStaffCode()]);

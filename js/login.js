@@ -3,7 +3,14 @@
    Sellers sheet (same account they created on "Become a seller"). */
 window.SELLER = (function () {
   var KEY = "mm_seller";
-  function current() { try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { return null; } }
+  // A sign-in lasts 2 hours (`expires`, set by the server). An expired one — or
+  // one saved before sign-ins expired — counts as signed out.
+  function current() {
+    var s = null;
+    try { s = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) {}
+    if (s && !(s.expires && new Date(s.expires) > new Date())) { logout(); return null; }
+    return s;
+  }
   function save(s) { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) {} }
   function logout() { try { localStorage.removeItem(KEY); } catch (e) {} }
   return { current: current, save: save, logout: logout };
@@ -44,6 +51,7 @@ window.SELLERLOGIN = (function () {
               body: JSON.stringify({ action: "sellerLinkPhone", token: j.token, currentHash: passwordHash, phoneHash: phoneHash }) });
           } catch (e) {}
         }
+        j.seller.expires = j.expires;   // 2-hour sign-in (each device has its own)
         SELLER.save(j.seller);
         UI.toast("Welcome back, " + (j.seller.shopName || j.seller.name || "seller") + "!");
         setTimeout(function () { location.href = next; }, 500);

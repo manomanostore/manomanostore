@@ -76,8 +76,9 @@ window.ADMIN = (function () {
   function $(id) { return document.getElementById(id); }
 
   /* ------------------------------- session -------------------------------- */
-  // Kept in localStorage so closing the tab/browser doesn't sign the admin out;
-  // the session ends only when they click "Log out".
+  // Kept in localStorage so closing the tab/browser doesn't sign the admin out.
+  // A sign-in lasts 2 hours (set by the server); each device has its own, so the
+  // same account can be signed in on several devices at once.
   function loadSession() {
     try {
       var s = JSON.parse(localStorage.getItem(SKEY));
@@ -85,7 +86,17 @@ window.ADMIN = (function () {
     } catch (e) {}
     localStorage.removeItem(SKEY); return null;
   }
+  // Sign out automatically when the 2-hour session ends (even if the page is idle).
+  var _expTimer = null;
+  function armExpiry() {
+    if (_expTimer) clearTimeout(_expTimer);
+    var ms = session ? new Date(session.expires) - new Date() : 0;
+    if (session) _expTimer = setTimeout(function () { logout("Your session expired. Please sign in again."); }, Math.max(0, ms) + 500);
+  }
   function logout(msg) {
+    // Clicked "Log out" (no message): end this device's sign-in on the server too.
+    if (!msg && session && session.token) post({ action: "logout", token: session.token });
+    if (_expTimer) { clearTimeout(_expTimer); _expTimer = null; }
     localStorage.removeItem(SKEY); session = null; catalog = null;
     if (_txTimer) { clearInterval(_txTimer); _txTimer = null; }
     if (_visTimer) { clearInterval(_visTimer); _visTimer = null; }
@@ -116,7 +127,7 @@ window.ADMIN = (function () {
       return;
     }
     session = loadSession();
-    if (session) renderShell(); else renderLogin();
+    if (session) { armExpiry(); renderShell(); } else renderLogin();
   }
 
   function brand() {
@@ -161,6 +172,7 @@ window.ADMIN = (function () {
       if (!res.ok) { $("admLoginMsg").innerHTML = '<div class="msg err">'+esc(res.error || "Sign in failed.")+'</div>'; return; }
       session = { token: res.token, expires: res.expires, admin: res.admin };
       localStorage.setItem(SKEY, JSON.stringify(session));
+      armExpiry();
       renderShell();
     });
   }

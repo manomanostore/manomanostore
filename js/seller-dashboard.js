@@ -1464,7 +1464,15 @@
     });
 
     // Logout (sidebar + account menu)
-    function doLogout(e) { if (e) e.preventDefault(); if (window.SELLER && SELLER.logout) SELLER.logout(); location.href = "login.html"; }
+    function doLogout(e) {
+      if (e) e.preventDefault();
+      // End this device's sign-in on the server too (other devices stay signed in).
+      if (session && session.token && CONFIG.API_URL) try { fetch(CONFIG.API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "logout", token: session.token }), keepalive: true }); } catch (x) {}
+      if (window.SELLER && SELLER.logout) SELLER.logout(); location.href = "login.html";
+    }
+    // The sign-in lasts 2 hours: when it ends, send the seller to sign in again.
+    var expMs = new Date(session.expires) - new Date();
+    setTimeout(function () { reloginSoon(); }, Math.max(0, expMs) + 500);
     ["sdLogout", "sdLogout2"].forEach(function (id) { if ($(id)) $(id).addEventListener("click", doLogout); });
 
     refreshTips();

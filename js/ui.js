@@ -163,7 +163,13 @@
   // The drawer renders immediately; its category list fills in when the catalog
   // arrives, so a slow or failed catalog load never delays the page.
   // Signed-in seller (shared with the dashboard via the "mm_seller" key).
-  function sellerSess() { try { return JSON.parse(localStorage.getItem("mm_seller") || "null"); } catch (e) { return null; } }
+  function sellerSess() {
+    var s = null;
+    try { s = JSON.parse(localStorage.getItem("mm_seller") || "null"); } catch (e) {}
+    // Sign-ins last 2 hours: an expired one counts as signed out.
+    if (s && !(s.expires && new Date(s.expires) > new Date())) { try { localStorage.removeItem("mm_seller"); } catch (e) {} return null; }
+    return s;
+  }
 
   // Small line icons for the signed-in seller's side menu.
   var SI = function (d) { return '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>'; };
@@ -307,7 +313,12 @@
     document.getElementById("drawerClose").addEventListener("click",closeD);
     document.getElementById("drawerBack").addEventListener("click",closeD);
     var dLogout = document.getElementById("drawerLogout");
-    if (dLogout) dLogout.addEventListener("click", function (e) { e.preventDefault(); try { localStorage.removeItem("mm_seller"); } catch (x) {} location.href = "index.html"; });
+    if (dLogout) dLogout.addEventListener("click", function (e) {
+      e.preventDefault();
+      var s = sellerSess();   // end this device's sign-in on the server too
+      if (s && s.token && window.CONFIG && CONFIG.API_URL) try { fetch(CONFIG.API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "logout", token: s.token }), keepalive: true }); } catch (x) {}
+      try { localStorage.removeItem("mm_seller"); } catch (x) {} location.href = "index.html";
+    });
 
     languageSwitcher();
     updateCartBadges();
