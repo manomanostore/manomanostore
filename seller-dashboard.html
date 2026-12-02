@@ -34,6 +34,18 @@
   .sd-store .sd-ava{width:40px;height:40px;border-radius:10px;background:var(--blue);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;flex:0 0 auto}
   .sd-store .sd-sname{font-weight:700;font-size:14px;line-height:1.2;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .sd-store .sd-smail{font-size:11px;color:var(--muted);max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  /* Current package under the shop name (opens the plans). Colours match the
+     package card: silver / elite (purple) / premium (orange). */
+  .sd-spkg{display:inline-flex;align-items:center;gap:4px;margin:3px 0 2px;padding:2px 8px 2px 6px;border:0;border-radius:999px;cursor:pointer;
+    font-family:inherit;font-size:10.5px;font-weight:700;line-height:1.5;letter-spacing:.2px;color:#fff;white-space:nowrap;max-width:140px;overflow:hidden;text-overflow:ellipsis;
+    background:linear-gradient(135deg,#64748b,#94a3b8);box-shadow:0 2px 6px rgba(100,116,139,.3)}
+  .sd-spkg[hidden]{display:none}
+  .sd-spkg svg{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+  .sd-spkg span{overflow:hidden;text-overflow:ellipsis}
+  .sd-spkg.elite{background:linear-gradient(135deg,#7b4dff,#b06bff);box-shadow:0 2px 6px rgba(123,77,255,.35)}
+  .sd-spkg.premium{background:linear-gradient(135deg,#f59e0b,#f97316);box-shadow:0 2px 6px rgba(249,115,22,.35)}
+  .sd-store.elite .sd-ava{box-shadow:0 0 0 2px #fff,0 0 0 4px #9b6bff}
+  .sd-store.premium .sd-ava{box-shadow:0 0 0 2px #fff,0 0 0 4px #f59e0b}
   .sd-credit{font-size:11px;color:var(--muted);padding:2px 14px 10px;margin:0 14px 4px;border-bottom:1px solid var(--line)}
   .sd-credit b{color:var(--ok)}
 
@@ -689,6 +701,7 @@
       <span class="sd-ava" id="sdAva">S</span>
       <div class="sd-store-tx" style="min-width:0">
         <div class="sd-sname" id="sdShop">My Shop</div>
+        <button type="button" class="sd-spkg" id="sdSidePkg" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 16V8l-9-5-9 5v8l9 5z"/><path d="M3.3 7.3 12 12l8.7-4.7M12 12v9"/></svg><span id="sdSidePkgName">Silver Shop</span></button>
         <div class="sd-smail" id="sdEmail">—</div>
       </div>
     </div>
@@ -1047,6 +1060,6 @@
 <script src="js/auth.js?v=20261127zi"></script>
 <script src="js/login.js?v=20261130a"></script>
 <script src="js/chat.js?v=20261128v"></script>
-<script src="js/seller-dashboard.js?v=20261130b"></script>
+<script src="js/seller-dashboard.js?v=20261130c"></script>
 </body>
 </html>

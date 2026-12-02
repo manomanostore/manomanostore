@@ -151,7 +151,9 @@
   // server uses the same rule for their shop and orders).
   function profitOf(p) { return Math.round((Number(p.price) || 0) * pkgPct()) / 100; }
   function paintPackage() {
-    if (!session || !$("pkgName")) return;
+    if (!session) return;
+    paintSidePackage();
+    if (!$("pkgName")) return;
     var used = wallet.data && wallet.data.balances ? Number(wallet.data.balances.productCount) || 0 : null;
     var label = session.packageLabel || (session.packageLimit ? String(session.packageLimit) : "200");
     $("pkgName").textContent = session.packageName || "Silver Shop";
@@ -164,6 +166,18 @@
     $("pkgExpires").textContent = session.packageExpires || T("sd.noexpiry");
     var top = pkgList()[pkgList().length - 1];
     $("pkgUpgrade").textContent = session.package === top.key ? T("sd.viewplans") : T("sd.upgrade");
+  }
+  // Sidebar: the current package as a coloured badge under the shop name.
+  function paintSidePackage() {
+    var b = $("sdSidePkg"); if (!b || !session) return;
+    var list = pkgList(), idx = 0;
+    for (var i = 0; i < list.length; i++) if (list[i].key === session.package) idx = i;
+    var tone = idx === 0 ? "" : idx === list.length - 1 ? "premium" : "elite";
+    $("sdSidePkgName").textContent = session.packageName || (list[idx] && list[idx].name) || "Silver Shop";
+    b.className = "sd-spkg" + (tone ? " " + tone : "");
+    b.title = T("sd.viewplans");
+    b.hidden = false;
+    var st = document.querySelector(".sd-store"); if (st) { st.classList.remove("elite", "premium"); if (tone) st.classList.add(tone); }
   }
   function openPackages() {
     var cur = (session && session.package) || "silver", list = pkgList();
@@ -1403,6 +1417,7 @@
     // Wallet action buttons + live balances on the dashboard
     if ($("wlWithdraw")) $("wlWithdraw").addEventListener("click", openWithdraw);
     if ($("pkgUpgrade")) $("pkgUpgrade").addEventListener("click", openPackages);
+    if ($("sdSidePkg")) $("sdSidePkg").addEventListener("click", openPackages);
     // Menu: "Spread Packages" opens the same upgrade popup.
     if ($("navSpread")) $("navSpread").addEventListener("click", function (e) {
       e.preventDefault();

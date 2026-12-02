@@ -230,9 +230,11 @@ a.adm-kpi:hover{transform:translateY(-2px);box-shadow:var(--shadow-lg)}
   body.adm-collapsed .adm-nav a>span,body.adm-collapsed .adm-side-foot a>span,body.adm-collapsed .adm-side-foot button>span{display:none}
   body.adm-collapsed .adm-nav .adm-navbadge{position:absolute;top:3px;right:6px;margin:0;min-width:17px;height:17px;padding:0 4px;font-size:10px;border:2px solid var(--navy)}
   body.adm-collapsed .adm-side [data-tip]{position:relative}
-  body.adm-collapsed .adm-side [data-tip]:hover::after{content:attr(data-tip);position:absolute;left:calc(100% + 12px);top:50%;transform:translateY(-50%);
-    background:#0d1730;color:#fff;font-size:12.5px;font-weight:600;white-space:nowrap;padding:6px 10px;border-radius:8px;box-shadow:0 8px 20px rgba(0,0,0,.25);pointer-events:none;z-index:80}
 }
+/* Hover label for the collapsed (icons-only) sidebar. It's a fixed-position
+   element added by admin.js, so the scrolling menu can't clip it. */
+.adm-sidetip{position:fixed;transform:translateY(-50%);background:#0d1730;color:#fff;font-size:12.5px;font-weight:600;white-space:nowrap;
+  padding:6px 10px;border-radius:8px;box-shadow:0 8px 20px rgba(0,0,0,.25);pointer-events:none;z-index:200}
 @media (max-width:900px){ .adm-collapse{display:none} }
 @media (max-width:1100px){ .adm-kpis{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))} }
 .adm-tabbar{display:none}
@@ -536,3 +538,21 @@ a.adm-kpi:hover{transform:translateY(-2px);box-shadow:var(--shadow-lg)}
 .adm-pkgpill svg{flex:none}
 .adm-pkgpill.mid{background:linear-gradient(135deg,#7b4dff,#b06bff)}
 .adm-pkgpill.top{background:linear-gradient(135deg,#f59e0b,#f97316)}
+
+/* Sidebar on short screens: the menu list scrolls between the brand and the
+   View shop / Log out footer, so items never run into (or under) the footer.
+   Short windows also get slightly tighter rows. */
+.adm-side .adm-brand,.adm-side-foot{flex:none}
+.adm-nav{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.18) transparent;margin-bottom:8px}
+.adm-nav::-webkit-scrollbar{width:6px}
+.adm-nav::-webkit-scrollbar-thumb{background:rgba(255,255,255,.18);border-radius:6px}
+@media (max-height:780px){
+  .adm-nav a,.adm-side-foot a,.adm-side-foot button{padding:8px 12px}
+  .adm-side .adm-brand{padding-bottom:12px}
+}
+@media (min-width:901px) and (max-height:780px){
+  body.adm-collapsed .adm-nav a,body.adm-collapsed .adm-side-foot a,body.adm-collapsed .adm-side-foot button{padding:9px 0}
+  body.adm-collapsed .adm-side .adm-brand{padding-bottom:12px}
+}
+/* phone drawer: the whole drawer scrolls instead */
+@media (max-width:900px){ .adm-nav{overflow:visible;flex:none} }

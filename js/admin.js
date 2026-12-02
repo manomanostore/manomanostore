@@ -93,6 +93,24 @@ window.ADMIN = (function () {
     var ms = session ? new Date(session.expires) - new Date() : 0;
     if (session) _expTimer = setTimeout(function () { logout("Your session expired. Please sign in again."); }, Math.max(0, ms) + 500);
   }
+  // Collapsed sidebar: show each icon's label beside it on hover. A fixed-position
+  // label (not CSS ::after) so the scrollable menu doesn't cut it off.
+  var _tipWired = false;
+  function wireSideTips() {
+    if (_tipWired) return; _tipWired = true;
+    var tip = null;
+    function hide() { if (tip) { tip.remove(); tip = null; } }
+    document.addEventListener("mouseover", function (e) {
+      var el = e.target.closest && e.target.closest(".adm-side [data-tip]");
+      if (!el || !document.body.classList.contains("adm-collapsed") || window.innerWidth <= 900) { hide(); return; }
+      var r = el.getBoundingClientRect();
+      if (!tip) { tip = document.createElement("div"); tip.className = "adm-sidetip"; document.body.appendChild(tip); }
+      tip.textContent = el.getAttribute("data-tip");
+      tip.style.left = Math.round(r.right + 12) + "px"; tip.style.top = Math.round(r.top + r.height / 2) + "px";
+    });
+    document.addEventListener("scroll", hide, true);
+    document.addEventListener("click", hide, true);
+  }
   function logout(msg) {
     // Clicked "Log out" (no message): end this device's sign-in on the server too.
     if (!msg && session && session.token) post({ action: "logout", token: session.token });
@@ -261,6 +279,7 @@ window.ADMIN = (function () {
     document.addEventListener("click", function () { var m = $("admBellMenu"); if (m) m.hidden = true; setMeMenu(false); });
     document.addEventListener("keydown", function (e) { if (e.key === "Escape" && $("admMeMenu") && !$("admMeMenu").hidden) { setMeMenu(false); $("admMe").focus(); } });
     $("admMenu").onclick = function () { document.body.classList.add("adm-nav-open"); };
+    wireSideTips();
     function setCollapsed(on) {
       document.body.classList.toggle("adm-collapsed", on);
       var b = $("admCollapse"), t = on ? "Expand sidebar" : "Collapse sidebar";
