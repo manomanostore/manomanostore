@@ -208,6 +208,8 @@
   .sd-acct-menu{position:absolute;right:0;top:calc(100% + 8px);background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:6px;min-width:220px;z-index:40}
   .sd-acct-menu[hidden]{display:none}
   .sd-acct-head{display:flex;align-items:center;gap:10px;padding:10px;margin-bottom:4px;border-bottom:1px solid var(--line)}
+  /* The header's white name text must not leak into the white dropdown. */
+  .sd-acct-menu .sd-acct-head .sd-who-tx b{color:var(--ink);max-width:150px}
   .sd-acct-head small{color:var(--muted);font-size:11px;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
   .sd-acct-menu button{display:flex;align-items:center;gap:11px;width:100%;border:0;background:none;padding:10px;border-radius:10px;cursor:pointer;font-size:14px;font-weight:600;color:var(--ink);text-align:left}
   .sd-acct-menu button:hover{background:#f4f7fc}
@@ -1064,6 +1066,6 @@
 <script src="js/auth.js?v=20261127zi"></script>
 <script src="js/login.js?v=20261130a"></script>
 <script src="js/chat.js?v=20261128v"></script>
-<script src="js/seller-dashboard.js?v=20261210b"></script>
+<script src="js/seller-dashboard.js?v=20261210c"></script>
 </body>
 </html>
