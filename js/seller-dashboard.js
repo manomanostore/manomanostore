@@ -821,8 +821,11 @@
     var logo = $("wlLogo");
     if (logo) { if (session.shopImage) { logo.textContent = ""; logo.style.backgroundImage = "url('" + session.shopImage + "')"; } else { logo.style.backgroundImage = ""; logo.textContent = initial; } }
     paintWalletStats(d.balances);
-    var txs = d.transactions || [];
-    if (!txs.length) { $("wlHist").innerHTML = ""; var e = $("wlEmpty"); e.hidden = false; e.textContent = T("sd.notx"); return; }
+    var all = d.transactions || [], kind = $("wlType") ? $("wlType").value : "";
+    // Filter by type (Deposit / Withdrawal / Order payment / Order delivered).
+    var txs = kind ? all.filter(function (t) { return t.type === kind; }) : all;
+    if ($("wlCount")) $("wlCount").textContent = all.length ? T("sd.txshown").replace("{n}", txs.length).replace("{t}", all.length) : "";
+    if (!txs.length) { $("wlHist").innerHTML = ""; var e = $("wlEmpty"); e.hidden = false; e.textContent = all.length ? T("sd.notxtype") : T("sd.notx"); return; }
     $("wlEmpty").hidden = true;
     $("wlHist").innerHTML = '<div class="sd-tablewrap"><table class="sd-table"><thead><tr>' +
       '<th>' + esc(T("sd.date")) + '</th><th>' + esc(T("sd.amount")) + '</th><th>' + esc(T("sd.type")) + '</th><th>' + esc(T("sd.method")) + '</th><th>' + esc(T("sd.status")) + '</th>' +
@@ -1427,6 +1430,7 @@
     });
     paintPackage();
     if ($("wlRecharge")) $("wlRecharge").addEventListener("click", function () { openRecharge("deposit"); });
+    if ($("wlType")) $("wlType").addEventListener("change", renderWallet);
     // Guarantee Recharge: kept for layout only (guarantee money is set by staff) — no action.
     fetchWallet();   // populate Guarantee Money, Total Products and Wallet Balance cards
     pollSellerTx();  // silent background refresh (no sound/voice alerts)
