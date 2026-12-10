@@ -742,7 +742,8 @@
       var r = await fetch(CONFIG.API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify({ action: "sellerProducts", token: session.token }) });
       var j = await r.json();
-      mine.products = (j.ok && j.products) || [];
+      // Newest first (highest id), like the other tables.
+      mine.products = ((j.ok && j.products) || []).slice().sort(function (a, b) { return (Number(b.id) || 0) - (Number(a.id) || 0); });
       myIds = {}; mine.products.forEach(function (p) { myIds[p.productId] = true; });
       renderMy();
     } catch (e) { mine.loaded = false; var empty = $("mpEmpty"); empty.hidden = false; empty.textContent = "Can't load products."; $("mpCount").textContent = ""; }

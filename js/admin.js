@@ -959,6 +959,10 @@ window.ADMIN = (function () {
   function f(id, label, control, cls) { return '<div class="field '+(cls || "")+'"><label for="'+id+'">'+label+'</label>'+control+'</div>'; }
 
   /* ------------------------------ categories ------------------------------ */
+  // Tables list the newest record first (highest id). Banners keep their own
+  // display order.
+  function byIdDesc(a, b) { return (Number(b.id) || 0) - (Number(a.id) || 0); }
+
   async function viewCategories() {
     var cat = await getCatalog();
     var count = {}; cat.products.forEach(function (p) { count[String(p.cat_id)] = (count[String(p.cat_id)] || 0) + 1; });
@@ -968,7 +972,7 @@ window.ADMIN = (function () {
       (cat.categories.length ?
         '<section class="adm-card adm-flush"><div class="adm-table-wrap"><table class="adm-table">'+
           '<thead><tr><th>Category</th><th>ID</th><th>Profit</th><th>Order</th><th>Products</th><th class="r">Actions</th></tr></thead><tbody>'+
-          cat.categories.map(function (c) {
+          cat.categories.slice().sort(byIdDesc).map(function (c) {
             return '<tr>'+
               '<td><div class="adm-user"><span class="adm-cat-thumb"><img src="'+DATA.categoryImage(c)+'" alt="" loading="lazy"></span>'+
                 '<span class="adm-cell-main">'+esc(c.name)+'</span></div></td>'+
@@ -1156,7 +1160,7 @@ window.ADMIN = (function () {
     var codeOf = function (v) { return String(v.staffCode || v.invite || "").trim().toUpperCase(); };
     var staffList = role() === "staff" ? [] : (cat.staff || []);
     if (venStaff && venStaff !== "-" && !staffList.some(function (x) { return x.code === venStaff; })) venStaff = "";
-    var list = cat.vendors.filter(function (v) { return !venStaff || (venStaff === "-" ? !codeOf(v) : codeOf(v) === venStaff); });
+    var list = cat.vendors.filter(function (v) { return !venStaff || (venStaff === "-" ? !codeOf(v) : codeOf(v) === venStaff); }).sort(byIdDesc);
     var nBy = {}; cat.vendors.forEach(function (v) { var c = codeOf(v) || "-"; nBy[c] = (nBy[c] || 0) + 1; });
     var staffPick = staffList.length ? '<label class="adm-seller-pick">'+svg("users", 18)+'<select id="venStaff" aria-label="Show sellers of staff member">'+
         '<option value="">All staff ('+cat.vendors.length+')</option>'+
@@ -1303,7 +1307,7 @@ window.ADMIN = (function () {
   async function viewWallet() {
     var res = await api("listWallet");
     if (!res.ok) throw new Error(res.error);
-    var allTxs = res.transactions || [], allSellers = res.sellers || [];
+    var allTxs = res.transactions || [], allSellers = (res.sellers || []).slice().sort(byIdDesc);
     function dt(iso) { return fmtDateTimeInline(iso); }
     function kindOf(s) { return s === "approved" ? "verified" : s === "rejected" ? "blocked" : "pending"; }
     function txRow(t) {
@@ -1907,6 +1911,7 @@ window.ADMIN = (function () {
     var IST_KEY = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" });
     var dayKey = function (iso) { var d = new Date(iso); return isNaN(d) ? "" : IST_KEY.format(d); };
     var todayKey = IST_KEY.format(new Date()), weekKey = IST_KEY.format(new Date(Date.now() - 6 * 864e5));
+    var yesterdayKey = IST_KEY.format(new Date(Date.now() - 864e5));
     var place = function (v) { return [v.city, v.region, v.country].filter(function (x, i, a) { return x && a.indexOf(x) === i; }).join(", "); };
     var pct = function (n) { return s.total ? Math.round(n / s.total * 100) + "%" : "0%"; };
     // This admin's own device — shown as "This device" and can't be blocked (it would lock them out).
@@ -1925,6 +1930,8 @@ window.ADMIN = (function () {
         if (vf.status === "active" && v.blocked) return false;
         if (vf.area && v.area !== vf.area) return false;
         if (vf.day === "today" && dayKey(v.lastSeen) !== todayKey) return false;
+        // Yesterday: devices whose latest visit was yesterday (IST).
+        if (vf.day === "yesterday" && dayKey(v.lastSeen) !== yesterdayKey) return false;
         if (vf.day === "week" && dayKey(v.lastSeen) < weekKey) return false;
         return !q || [v.ip, v.city, v.region, v.country, v.isp, v.os, v.browser, v.model, v.area, v.page, v.referrer, v.user].join(" ").toLowerCase().indexOf(q) > -1;
       });
@@ -1963,7 +1970,7 @@ window.ADMIN = (function () {
         return '<b>'+esc(c.country)+' <em>'+c.visits+'</em></b>'; }).join("")+'</div>' : '')+
       '<div class="adm-toolbar">'+
         '<label class="adm-search">'+svg("search")+'<input id="vfQ" type="search" placeholder="Search IP, city, user, browser…" value="'+esc(vf.q)+'"></label>'+
-        '<select id="vfDay" aria-label="Date"><option value="">All dates</option><option value="today"'+(vf.day === "today" ? " selected" : "")+'>Today</option><option value="week"'+(vf.day === "week" ? " selected" : "")+'>Last 7 days</option></select>'+
+        '<select id="vfDay" aria-label="Date"><option value="">All dates</option><option value="today"'+(vf.day === "today" ? " selected" : "")+'>Today</option><option value="yesterday"'+(vf.day === "yesterday" ? " selected" : "")+'>Yesterday</option><option value="week"'+(vf.day === "week" ? " selected" : "")+'>Last 7 days</option></select>'+
         '<select id="vfDev" aria-label="Device"><option value="">All devices</option>'+["Mobile", "Desktop", "Tablet"].map(function (d) {
           return '<option'+(vf.device === d ? " selected" : "")+'>'+d+'</option>'; }).join("")+'</select>'+
         '<select id="vfArea" aria-label="Area"><option value="">All areas</option>'+["Website", "Seller panel", "Admin panel"].map(function (a) {
@@ -2021,7 +2028,7 @@ window.ADMIN = (function () {
   async function viewAdmins() {
     var res = await api("listAdmins");
     if (!res.ok) throw new Error(res.error);
-    var admins = res.admins || [], meId = String(res.meId);
+    var admins = (res.admins || []).slice().sort(byIdDesc), meId = String(res.meId);
     $("admView").innerHTML =
       '<div class="adm-toolbar"><span class="adm-count">'+admins.length+' admin'+(admins.length === 1 ? '' : 's')+'</span>'+
         '<button class="btn btn-primary adm-btn" type="button" id="addAdm">'+svg("plus")+' Add admin</button></div>'+
