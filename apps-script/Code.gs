@@ -117,7 +117,7 @@ var SHEETS = {
   wallet:       { name: "Wallet",       headers: ["id","seller_id","guarantee","total_visitor","updatedAt"] },
   packages:     { name: "Packages",     headers: ["id","key","name","product_limit","limit_label","profit","price","days","sort","updatedAt"] },
   transactions: { name: "Transactions", headers: ["id","seller_id","type","method","amount","currency","account","voucher","status","note","createdAt","updatedAt"] },
-  messages:     { name: "Messages",     headers: ["id","seller_id","sender","admin_id","admin_name","text","images_json","status","createdAt","deliveredAt","seenAt","forwarded"] },
+  messages:     { name: "Messages",     headers: ["id","seller_id","sender","admin_id","admin_name","text","images_json","status","createdAt","deliveredAt","seenAt","forwarded","editedAt"] },
   bank_accounts: { name: "bank_accounts", headers: ["id","seller_id","cash_on","bank_on","bank_name","bank_acc_name","bank_acc_no","ifsc","usdt_on","usdt_link","usdt_address","createdAt","updatedAt"],
                    textCols: ["bank_acc_no","ifsc"] },
   // One row per device that opened the shop, seller panel or admin panel.
@@ -139,7 +139,7 @@ var PERMS = {
   saveBanner: ["superadmin", "manager"], deleteBanner: ["superadmin", "manager"],
   listWallet: ADMIN_ROLES, walletFeed: ADMIN_ROLES, addTx: ADMIN_ROLES, updateTx: ["superadmin", "manager"], setGuarantee: ADMIN_ROLES, sellerBank: ADMIN_ROLES, sellerBalance: ADMIN_ROLES, saveSellerBank: ADMIN_ROLES, listPackages: ADMIN_ROLES, savePackage: ["superadmin", "manager"],
   listAdmins: ["superadmin"], saveAdmin: ["superadmin"], deleteAdmin: ["superadmin"],
-  chatList: ADMIN_ROLES, chatThread: ADMIN_ROLES, chatSend: ADMIN_ROLES, chatDelete: ["superadmin"], chatClear: ["superadmin"], chatForward: ADMIN_ROLES, chatImage: ADMIN_ROLES,
+  chatList: ADMIN_ROLES, chatThread: ADMIN_ROLES, chatSend: ADMIN_ROLES, chatDelete: ["superadmin"], chatClear: ["superadmin"], chatForward: ADMIN_ROLES, chatEdit: ADMIN_ROLES, chatImage: ADMIN_ROLES,
   sellerShop: ADMIN_ROLES, placeOrder: ADMIN_ROLES, editOrder: ADMIN_ROLES, deleteOrder: ADMIN_ROLES,
   listVisitors: ["superadmin", "manager"], visitorBadge: ["superadmin", "manager"], blockVisitor: ["superadmin", "manager"], clearVisitors: ["superadmin"]
 };
@@ -185,6 +185,7 @@ function doPost(e) {
       case "sellerUpgradePackage": return json(withLock(function () { return sellerUpgradePackage(body); }));
       case "sellerChatSend": return json(sellerChatSend(body));
       case "sellerChatImage":return json(sellerChatImage(body));
+      case "sellerChatEdit": return json(withLock(function () { return sellerChatEdit(body); }));
       case "saveCart":      return json(withLock(function () { return saveCart(body); }));
       case "getCart":       return json({ ok: true, cart: getCartItems(String(body.cartId || "")) });
       case "createOrder":   return json(withLock(function () { return createOrder(body); }));
@@ -1924,8 +1925,10 @@ function chatMsgPublic(r) {
   return { id: Number(r.id) || r.id, sender: String(r.sender || ""), text: String(r.text || ""),
            images: parseImages(r.images_json), status: String(r.status || "sent"),
            adminId: r.admin_id === "" ? "" : (Number(r.admin_id) || r.admin_id), adminName: String(r.admin_name || ""),
-           createdAt: r.createdAt, seenAt: r.seenAt || "", forwarded: truthy(r.forwarded) };
+           createdAt: r.createdAt, seenAt: r.seenAt || "", forwarded: truthy(r.forwarded), editedAt: chatIso(r.editedAt) };
 }
+function chatIso(x) { return x instanceof Date ? x.toISOString() : String(x || ""); }
+function chatMs(x) { var d = x instanceof Date ? x : new Date(x); return isNaN(d) ? 0 : d.getTime(); }
 
 // Move messages FROM `sender` up to `status` (never backwards). `sellers` is a
 // {sellerId: true} set, or null for every seller; only ids <= upToId change.
@@ -1962,7 +1965,7 @@ function chatMark(sellers, sender, status, upToId) {
 //   mark     "seen" (conversation is open on screen) | "delivered" (background check)
 // Returns the new messages, how far the viewer's OWN messages got (for ticks)
 // and how many of the other side's messages the viewer hasn't seen.
-function chatFetch(sellerId, viewer, sinceId, mark) {
+function chatFetch(sellerId, viewer, sinceId, mark, editSince) {
   var other = viewer === "seller" ? "support" : "seller";
   var rows = readRows("messages").filter(function (r) { return r.id !== "" && String(r.seller_id) === String(sellerId); });
   var maxOther = 0, need = false, want = chatRank(mark);
@@ -1993,7 +1996,14 @@ function chatFetch(sellerId, viewer, sinceId, mark) {
   // Ids of every message that still exists, so both apps drop messages the
   // superadmin deleted (or a cleared conversation) on their next refresh.
   var alive = rows.map(function (r) { return Number(r.id) || 0; });
-  return { messages: out, alive: alive, lastDelivered: lastDelivered, lastSeen: lastSeen, unread: unread, lastId: lastId };
+  // Messages the app already has that were edited since it last looked
+  // (editSince = the newest edit time it knows, in ms).
+  var eSince = Number(editSince) || 0, edits = [];
+  rows.forEach(function (r) {
+    if ((Number(r.id) || 0) > since || !r.editedAt) return;
+    if (chatMs(r.editedAt) > eSince) edits.push({ id: Number(r.id) || r.id, text: String(r.text || ""), editedAt: chatIso(r.editedAt) });
+  });
+  return { messages: out, alive: alive, edits: edits, lastDelivered: lastDelivered, lastSeen: lastSeen, unread: unread, lastId: lastId };
 }
 
 // Save a new message. Images (base64 data URLs) are uploaded BEFORE taking the
@@ -2021,12 +2031,43 @@ function chatSendMsg(sellerId, sender, adminData, text, images) {
   return res;
 }
 
+// Edit the text of one message in seller `sellerId`'s conversation. `mine(row)`
+// says whether the person asking wrote it — only your own messages can be
+// edited. Photos stay as they were. Call inside withLock.
+function chatEditMsg(sellerId, id, text, mine) {
+  text = String(text == null ? "" : text).replace(/\r\n?/g, "\n").trim().slice(0, 4000);
+  ensureColumns("messages", SHEETS.messages.headers);
+  var sh = sheet("messages"), vals = sh.getDataRange().getValues(), h = vals[0].map(function (x) { return String(x == null ? "" : x).trim(); });
+  var cId = h.indexOf("id"), cSel = h.indexOf("seller_id"), cText = h.indexOf("text"), cImg = h.indexOf("images_json"), cEd = h.indexOf("editedAt");
+  for (var i = 1; i < vals.length; i++) {
+    if (String(vals[i][cId]) !== String(id) || String(vals[i][cSel]) !== String(sellerId)) continue;
+    var row = {}; h.forEach(function (k, c) { row[k] = vals[i][c]; });
+    if (!mine(row)) return { ok: false, error: "You can only edit messages you sent." };
+    if (!text && !parseImages(row.images_json).length) return { ok: false, error: "A message can't be empty." };
+    if (text === String(row.text || "")) return { ok: true, message: chatMsgPublic(row) };
+    var now = new Date().toISOString();
+    sh.getRange(i + 1, cText + 1).setNumberFormat("@").setValue(text);   // as plain text, never a formula
+    sh.getRange(i + 1, cEd + 1).setNumberFormat("@").setValue(now);
+    dropRowsCache();
+    row.text = text; row.editedAt = now;
+    return { ok: true, message: chatMsgPublic(row) };
+  }
+  return { ok: false, error: "Message not found — it may have been deleted." };
+}
+
 // ---- seller side ----
 function sellerChat(b) {
   try {
     var me = requireSeller(b.token);
-    var r = chatFetch(me.id, "seller", b.sinceId, b.mark === "seen" ? "seen" : "delivered");
+    var r = chatFetch(me.id, "seller", b.sinceId, b.mark === "seen" ? "seen" : "delivered", b.editSince);
     r.ok = true; return r;
+  } catch (err) { return authErr(err); }
+}
+// A seller edits one of their OWN messages.
+function sellerChatEdit(b) {
+  try {
+    var me = requireSeller(b.token);
+    return chatEditMsg(me.id, b.id, b.text, function (r) { return String(r.sender) === "seller"; });
   } catch (err) { return authErr(err); }
 }
 function sellerChatSend(b) {
@@ -2073,7 +2114,7 @@ function adminChatAllowed(sid, meData) {
 function adminChatThread(p, meData) {
   var sid = p.sellerId, deny = adminChatAllowed(sid, meData);
   if (deny) return deny;
-  return chatFetch(sid, "support", p.sinceId, p.mark === "delivered" ? "delivered" : "seen");
+  return chatFetch(sid, "support", p.sinceId, p.mark === "delivered" ? "delivered" : "seen", p.editSince);
 }
 // "Copy image" in the chat: the browser can't read Drive images itself
 // (cross-origin), so it asks for the picture's bytes. Only an image that is
@@ -2186,6 +2227,12 @@ function adminChatClear(p, meData) {
   return { cleared: n };
 }
 
+// Admin/manager/staff edit a message THEY sent (not another admin's, nor the seller's).
+function adminChatEdit(p, meData) {
+  var sid = p.sellerId, deny = adminChatAllowed(sid, meData);
+  if (deny) return deny;
+  return chatEditMsg(sid, p.id, p.text, function (r) { return String(r.sender) === "support" && String(r.admin_id) === String(meData[A.id]); });
+}
 function adminChatSend(p, meData) {
   var sid = p.sellerId, deny = adminChatAllowed(sid, meData);
   if (deny) return deny;
@@ -2367,6 +2414,7 @@ function adminCall(b) {
       chatImage:       function () { return adminChatImage(p, me.data); },
       chatDelete:      function () { return withLock(function () { return adminChatDelete(p, me.data); }); },
       chatForward:     function () { return withLock(function () { return adminChatForward(p, me.data); }); },
+      chatEdit:        function () { return withLock(function () { return adminChatEdit(p, me.data); }); },
       chatClear:       function () { return withLock(function () { return adminChatClear(p, me.data); }); },
       listVisitors:    function () { return listVisitors(); },
       visitorBadge:    function () { return visitorBadge(); },

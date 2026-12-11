@@ -1378,7 +1378,8 @@
       their: { avatar: "images/support-agent.svg" },
       // back arrow (shown in the full-screen phone layout)
       onBack: function () { if (_chatPushed) history.back(); else switchView("dashboard"); },
-      fetch: function (sinceId, mark) { return chatPost({ action: "sellerChat", sinceId: sinceId, mark: mark }); },
+      fetch: function (sinceId, mark, editSince) { return chatPost({ action: "sellerChat", sinceId: sinceId, mark: mark, editSince: editSince }); },
+      onEdit: function (m, text) { return chatPost({ action: "sellerChatEdit", id: m.id, text: text }); },   // own messages only
       send: function (m) { return chatPost({ action: "sellerChatSend", text: m.text, images: m.images }); },
       getImage: function (m, url) { return chatPost({ action: "sellerChatImage", url: url }); },
       onAuth: reloginSoon

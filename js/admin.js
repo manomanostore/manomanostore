@@ -2098,7 +2098,9 @@ window.ADMIN = (function () {
       header: { title: s.shopName || s.name || "Seller #" + s.id, avatar: s.shopImage || "",
                 subtitle: esc(contact ? contact + " · " : "") + "Seller #" + esc(s.id) +
                   (s.shopStatus === "verified" ? ' · <span style="color:#12a150;font-weight:600">Verified</span>' : "") },
-      fetch: function (sinceId, mark) { return call("chatThread", { sinceId: sinceId, mark: mark }); },
+      fetch: function (sinceId, mark, editSince) { return call("chatThread", { sinceId: sinceId, mark: mark, editSince: editSince }); },
+      // Edit a message you sent yourself (the server checks it's yours).
+      onEdit: function (m, text) { return call("chatEdit", { id: m.id, text: text }); },
       send: function (m) { return call("chatSend", { text: m.text, images: m.images }); },
       // Superadmin only: delete a message / clear the whole conversation.
       getImage: function (m, url) { return call("chatImage", { url: url }); },

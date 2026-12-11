@@ -27,6 +27,7 @@ window.CHAT = (function () {
       select: "Select messages", nSel: "{n} selected", cancelSel: "Cancel selection", copiedN: "{n} messages copied", you: "You",
       delN: "Delete {n} messages", delAskN: "Delete these {n} messages? They will be removed for the seller too.", deletedN: "{n} messages deleted",
       fwd: "Forward", forwarded: "Forwarded",
+      edit: "Edit", editing: "Edit message", edited: "Edited", editSave: "Save", editCancel: "Cancel editing", editEmpty: "A message can't be empty.", editDone: "Message edited",
       chips: ["Withdrawal not received", "Deposit not credited", "Shop verification", "Product question"]
     },
     hi: {
@@ -44,6 +45,7 @@ window.CHAT = (function () {
       select: "संदेश चुनें", nSel: "{n} चुने गए", cancelSel: "चयन रद्द करें", copiedN: "{n} संदेश कॉपी हुए", you: "आप",
       delN: "{n} संदेश हटाएँ", delAskN: "ये {n} संदेश हटाएँ? ये सेलर के लिए भी हट जाएँगे।", deletedN: "{n} संदेश हटा दिए गए",
       fwd: "फ़ॉरवर्ड करें", forwarded: "फ़ॉरवर्ड किया गया",
+      edit: "बदलें", editing: "संदेश बदलें", edited: "बदला गया", editSave: "सेव करें", editCancel: "बदलना रद्द करें", editEmpty: "संदेश खाली नहीं हो सकता।", editDone: "संदेश बदल दिया गया",
       chips: ["निकासी नहीं मिली", "जमा राशि नहीं जुड़ी", "शॉप वेरिफ़िकेशन", "प्रोडक्ट से जुड़ा सवाल"]
     }
   };
@@ -91,7 +93,9 @@ window.CHAT = (function () {
     copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
     trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
     check: '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.7 2.7L16 9.8"/>',
-    fwd: '<path d="M14 5l7 7-7 7"/><path d="M21 12H10a6 6 0 0 0-6 6v1"/>'
+    fwd: '<path d="M14 5l7 7-7 7"/><path d="M21 12H10a6 6 0 0 0-6 6v1"/>',
+    edit: '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
+    ok: '<path d="m5 12.5 4.5 4.5L19 7.5"/>'
   };
   function svg(name, size, extra) {
     return '<svg width="' + (size || 20) + '" height="' + (size || 20) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"' + (extra || "") + ">" + ICON[name] + "</svg>";
@@ -150,7 +154,8 @@ window.CHAT = (function () {
   /* ------------------------------ widget ------------------------------- */
   // opts: { root, me: "seller"|"support", fetch, send, lang, header: { title,
   //   subtitle, avatar, initial, badge }, onBack, onAuth, onUnread, showAgent,
-  //   myAdminId, pollMs, chips: bool, their: { avatar, initial } }
+  //   myAdminId, pollMs, chips: bool, their: { avatar, initial },
+//   onEdit(m, text) → { ok, message } — edit your own message (optional) }
   function create(opts) {
     var root = opts.root, me = opts.me, lang = opts.lang || "en", L = DICT[lang] || DICT.en;
     var msgs = [], byId = {}, pending = [], seq = 0;
@@ -158,6 +163,8 @@ window.CHAT = (function () {
     var localImgs = {};           // serverId → data URLs we already have (no re-download flash)
     var drafts = [];              // [{ id, data }] images waiting in the composer
     var nearBottomish = true;     // was the list scrolled to the latest message?
+    var editing = null;           // the message being edited in the composer
+    var editSince = 0;            // newest edit time we know (ms) — the server sends newer edits
     var els = {};
 
     root.classList.add("ct");
@@ -173,6 +180,8 @@ window.CHAT = (function () {
       '<button type="button" class="ct-jump" hidden>' + svg("down", 16) + "<span></span></button>" +
       '<div class="ct-offline" hidden></div>' +
       '<form class="ct-compose" autocomplete="off">' +
+        '<div class="ct-editbar" hidden>' + svg("edit", 18) + '<div class="ct-editwhat"><b></b><span></span></div>' +
+          '<button type="button" class="ct-editx">' + svg("close", 18) + "</button></div>" +
         '<div class="ct-tray" hidden></div>' +
         '<div class="ct-row">' +
           '<button type="button" class="ct-attach">' + svg("clip", 21) + "</button>" +
@@ -182,7 +191,7 @@ window.CHAT = (function () {
         "</div>" +
       "</form>" +
       '<div class="ct-drop" hidden><div>' + svg("img", 34) + "<span></span></div></div>";
-    ["head", "ava", "title", "sub", "ist", "scroll", "list", "jump", "offline", "compose", "tray", "attach", "send", "drop", "back", "clear"].forEach(function (k) { els[k] = root.querySelector(".ct-" + k); });
+    ["head", "ava", "title", "sub", "ist", "scroll", "list", "jump", "offline", "compose", "tray", "attach", "send", "drop", "back", "clear", "editbar", "editx"].forEach(function (k) { els[k] = root.querySelector(".ct-" + k); });
     els.file = root.querySelector('input[type="file"]'); els.text = root.querySelector("textarea");
 
     function paintLabels() {
@@ -194,6 +203,9 @@ window.CHAT = (function () {
       els.drop.querySelector("span").textContent = L.drop;
       els.offline.textContent = L.offline;
       if (els.clear) { els.clear.title = L.clear; els.clear.setAttribute("aria-label", L.clear); }
+      els.editbar.querySelector("b").textContent = L.editing;
+      els.editx.title = L.editCancel; els.editx.setAttribute("aria-label", L.editCancel);
+      if (editing) { els.send.title = L.editSave; els.send.setAttribute("aria-label", L.editSave); }
     }
     function setHeader(h) {
       h = h || {};
@@ -307,7 +319,8 @@ window.CHAT = (function () {
               (m.forwarded ? '<div class="ct-fwd">' + svg("fwd", 13) + esc(L.forwarded) + "</div>" : "") +
               imagesHtml(imgs) +
               (m.text ? '<div class="ct-text">' + richText(m.text) + "</div>" : "") +
-              '<div class="ct-meta"><time title="' + esc(fullIST(at)) + '">' + esc(timeIST(at)) + '</time><span class="ct-tkslot"></span></div>' +
+              '<div class="ct-meta">' + (m.editedAt ? '<span class="ct-edited" title="' + esc(fullIST(toDate(m.editedAt))) + '">' + esc(L.edited) + "</span>" : "") +
+                '<time title="' + esc(fullIST(at)) + '">' + esc(timeIST(at)) + '</time><span class="ct-tkslot"></span></div>' +
             "</div>" +
             (m._failed ? '<button type="button" class="ct-retry" data-retry="' + m._tmp + '">' + esc(L.failed) + "</button>" : "") +
             (m === lastMine ? '<div class="ct-seen" hidden></div>' : "") +
@@ -369,6 +382,7 @@ window.CHAT = (function () {
       (list || []).forEach(function (m) {
         var id = String(m.id);
         pollSince = Math.max(pollSince, Number(m.id) || 0);
+        if (m.editedAt) editSince = Math.max(editSince, toDate(m.editedAt).getTime() || 0);
         if (byId[id]) { var o = byId[id]; o.status = m.status; o.seenAt = m.seenAt; return; }
         byId[id] = m; msgs.push(m); added++;
         if (m.sender !== me) incoming++;
@@ -383,6 +397,14 @@ window.CHAT = (function () {
       msgs = msgs.filter(function (m) { return ok[String(m.id)]; });
       if (msgs.length !== before) { byId = {}; msgs.forEach(function (m) { byId[String(m.id)] = m; }); }
     }
+    // Messages edited on the other side (or on another device) since we last looked.
+    function applyEdits(list) {
+      list.forEach(function (e) {
+        var t = toDate(e.editedAt).getTime() || 0; editSince = Math.max(editSince, t);
+        var o = byId[String(e.id)];
+        if (o && o !== editing && (o.text !== e.text || o.editedAt !== e.editedAt)) { o.text = e.text; o.editedAt = e.editedAt; }
+      });
+    }
     function removeLocal(id) {
       msgs = msgs.filter(function (m) { return String(m.id) !== String(id); }); delete byId[String(id)]; render();
     }
@@ -392,7 +414,7 @@ window.CHAT = (function () {
       if (!first && !visible) return;
       busy = true;
       try {
-        var r = await opts.fetch(pollSince, visible ? "seen" : "delivered");
+        var r = await opts.fetch(pollSince, visible ? "seen" : "delivered", editSince);
         if (dead) return;
         if (r && r.auth) { if (opts.onAuth) opts.onAuth(r.error); return; }
         if (!r || !r.ok) throw new Error((r && r.error) || "offline");
@@ -400,6 +422,7 @@ window.CHAT = (function () {
         var wasBottom = nearBottom();
         var incoming = merge(r.messages);
         if (Array.isArray(r.alive)) prune(r.alive);
+        if (Array.isArray(r.edits)) applyEdits(r.edits);
         lastSeen = Math.max(lastSeen, Number(r.lastSeen) || 0);
         lastDelivered = Math.max(lastDelivered, Number(r.lastDelivered) || 0);
         var firstLoad = !loaded; loaded = true;
@@ -420,7 +443,7 @@ window.CHAT = (function () {
     document.addEventListener("visibilitychange", onVis);
 
     /* --------------------------- sending ------------------------------- */
-    function syncSend() { els.send.disabled = !(els.text.value.trim() || drafts.length); }
+    function syncSend() { els.send.disabled = !(els.text.value.trim() || drafts.length || (editing && imgsOf(editing).length)); }
     function autosize() { var t = els.text; t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 150) + "px"; }
     function paintTray() {
       els.tray.hidden = !drafts.length;
@@ -457,7 +480,51 @@ window.CHAT = (function () {
       if (!byId[String(m.id)]) { byId[String(m.id)] = m; msgs.push(m); msgs.sort(function (a, b) { return (Number(a.id) || 0) - (Number(b.id) || 0); }); }
       render(true);
     }
+    /* ---- edit your own message (WhatsApp style: the text goes back into the
+       composer with an "Edit message" bar; ✓ saves, ✕ / Esc cancels) ---- */
+    function canEdit(m) {
+      if (!opts.onEdit || !m || m._pending || m.id == null || m.sender !== me) return false;
+      if (!m.text && !imgsOf(m).length) return false;
+      // admin panel: only what YOU sent, not another admin's reply
+      if (opts.myAdminId != null && me === "support" && String(m.adminId) !== String(opts.myAdminId)) return false;
+      return true;
+    }
+    function startEdit(m) {
+      if (!canEdit(m)) return;
+      if (selecting) endSelect();
+      editing = m; drafts = []; paintTray();
+      els.editbar.hidden = false; els.attach.hidden = true;
+      els.editbar.querySelector("span").textContent = m.text || ("📷 " + L.photo);
+      els.send.innerHTML = svg("ok", 21); els.send.classList.add("ct-saving"); paintLabels();
+      els.text.value = m.text || ""; autosize(); syncSend();
+      els.text.focus(); try { els.text.setSelectionRange(els.text.value.length, els.text.value.length); } catch (e) {}
+    }
+    function cancelEdit(keepText) {
+      if (!editing) return;
+      editing = null; els.editbar.hidden = true; els.attach.hidden = false;
+      els.send.innerHTML = svg("send", 20); els.send.classList.remove("ct-saving"); paintLabels();
+      if (!keepText) { els.text.value = ""; autosize(); }
+      syncSend();
+    }
+    async function saveEdit() {
+      var m = editing, text = els.text.value.trim();
+      if (!m) return;
+      if (text === (m.text || "")) { cancelEdit(); return; }
+      if (!text && !imgsOf(m).length) { flash(L.editEmpty); return; }
+      var old = { text: m.text, editedAt: m.editedAt };
+      m.text = text; m.editedAt = new Date().toISOString();   // show it straight away
+      cancelEdit(); render();
+      var r; try { r = await opts.onEdit(m, text); } catch (x) { r = { ok: false, error: x.message }; }
+      if (dead) return;
+      if (r && r.auth) { if (opts.onAuth) opts.onAuth(r.error); return; }
+      if (r && r.ok) {
+        if (r.message) { m.text = r.message.text; m.editedAt = r.message.editedAt || m.editedAt; }
+        editSince = Math.max(editSince, toDate(m.editedAt).getTime() || 0);
+        render(); flash(L.editDone);
+      } else { m.text = old.text; m.editedAt = old.editedAt; render(); flash((r && r.error) || L.offline); }
+    }
     function submit() {
+      if (editing) { saveEdit(); return; }
       var text = els.text.value.replace(/\s+$/, ""), images = drafts.map(function (d) { return d.data; });
       if (!text.trim() && !images.length) return;
       var p = { _pending: true, _tmp: ++seq, sender: me, text: text.trim(), images: images, _payload: images, createdAt: new Date().toISOString() };
@@ -471,6 +538,7 @@ window.CHAT = (function () {
     var coarse = window.matchMedia && matchMedia("(pointer: coarse)").matches;
     els.compose.addEventListener("submit", function (e) { e.preventDefault(); submit(); });
     els.text.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && editing) { e.preventDefault(); e.stopPropagation(); cancelEdit(); return; }
       if (e.key === "Enter" && !e.shiftKey && !coarse && !e.isComposing) { e.preventDefault(); submit(); }
     });
     els.text.addEventListener("input", function () { autosize(); syncSend(); });
@@ -482,6 +550,7 @@ window.CHAT = (function () {
     });
     els.attach.addEventListener("click", function () { els.file.click(); });
     els.file.addEventListener("change", function () { addFiles(els.file.files); els.file.value = ""; });
+    els.editx.addEventListener("click", function () { cancelEdit(); els.text.focus(); });
     els.tray.addEventListener("click", function (e) {
       var b = e.target.closest("[data-rm]"); if (!b) return;
       var id = Number(b.getAttribute("data-rm")); drafts = drafts.filter(function (d) { return d.id !== id; }); paintTray();
@@ -557,6 +626,7 @@ window.CHAT = (function () {
       var acts = [];
       if (m.text) acts.push(["copy", svg("copy", 16), L.copy]);
       imgs.forEach(function (u, i) { acts.push(["img" + i, svg("img", 16), imgs.length > 1 ? L.copyImgN.replace("{n}", i + 1) : L.copyImg]); });
+      if (canEdit(m)) acts.push(["edit", svg("edit", 16), L.edit]);
       if (opts.onForward && !m._pending && m.id != null) acts.push(["fwd", svg("fwd", 16), L.fwd]);
       if (canDel) acts.push(["del", svg("trash", 16), L.del]);
       acts.push(["select", svg("check", 16), L.select]);
@@ -576,6 +646,7 @@ window.CHAT = (function () {
         else if (what === "copy") copyText(m.text);
         else if (/^img\d+$/.test(what)) copyImage(m, imgs[Number(what.slice(3))]);
         else if (what === "fwd") forward([m]);
+        else if (what === "edit") startEdit(m);
         else if (what === "del") {
           var yes = opts.confirm ? await opts.confirm({ title: L.del, message: L.delAsk, confirmLabel: L.del }) : window.confirm(L.delAsk);
           if (!yes) return;
@@ -620,6 +691,7 @@ window.CHAT = (function () {
       if (!selBar) {
         selBar = document.createElement("div"); selBar.className = "ct-selbar";
         selBar.innerHTML = '<button type="button" data-sel="x">' + svg("close", 22) + '</button><b class="ct-seln"></b>' +
+          '<button type="button" data-sel="edit">' + svg("edit", 21) + '</button>' +
           '<button type="button" data-sel="copy">' + svg("copy", 21) + '</button>' +
           '<button type="button" data-sel="img">' + svg("img", 21) + '</button>' +
           '<button type="button" data-sel="fwd">' + svg("fwd", 21) + '</button>' +
@@ -628,13 +700,14 @@ window.CHAT = (function () {
         selBar.addEventListener("click", function (e) {
           var b = e.target.closest("[data-sel]"); if (!b) return;
           var w = b.getAttribute("data-sel");
-          if (w === "x") endSelect(); else if (w === "copy") copySelected(); else if (w === "img") copySelectedImage(); else if (w === "fwd") forward(selMsgs()); else if (w === "del") deleteSelected();
+          if (w === "x") endSelect(); else if (w === "copy") copySelected(); else if (w === "img") copySelectedImage(); else if (w === "edit") startEdit(selMsgs()[0]); else if (w === "fwd") forward(selMsgs()); else if (w === "del") deleteSelected();
         });
       }
       selBar.hidden = false;
       selBar.querySelector(".ct-seln").textContent = L.nSel.replace("{n}", n);
       var t = function (k, label, show) { var b = selBar.querySelector('[data-sel="' + k + '"]'); b.title = label; b.setAttribute("aria-label", label); b.hidden = !show; };
       t("x", L.cancelSel, true);
+      t("edit", L.edit, n === 1 && canEdit(ms[0]));
       t("copy", L.copy, ms.some(function (m) { return m.text; }));
       t("img", L.copyImg, n === 1 && imgsOf(ms[0]).length > 0);
       var sent = ms.every(function (m) { return !m._pending && m.id != null; });
