@@ -135,7 +135,7 @@ window.ADMIN = (function () {
   // after (see revalidate). Any save/delete empties the memory, so the page
   // shown after an edit is always fresh. Background checks are never kept.
   var READ_OPS = { stats: 1, listOrders: 1, listCatalog: 1, listWallet: 1, listPackages: 1, listAdmins: 1, listVisitors: 1 };
-  var NO_CLEAR = { walletFeed: 1, visitorBadge: 1, chatList: 1, chatThread: 1, chatImage: 1, sellerBank: 1, sellerShop: 1 };
+  var NO_CLEAR = { walletFeed: 1, visitorBadge: 1, chatList: 1, chatThread: 1, chatImage: 1, sellerBank: 1, sellerShop: 1, sellerBalance: 1 };
   var _mem = {}, _served = [], _routeSeq = 0, _redraw = false;
   async function api(op, payload) {
     var key = op + "|" + JSON.stringify(payload || {});
@@ -679,13 +679,28 @@ window.ADMIN = (function () {
 
     $("ordersBox").addEventListener("change", async function (e) {
       var sel = e.target.closest("select[data-order]"); if (!sel) return;
+      var o = all.filter(function (x) { return String(x.id) === sel.dataset.order; })[0], to = sel.value;
+      var marked = function (r) {
+        all.forEach(function (x) { if (String(x.id) === sel.dataset.order) x.status = to; });
+        sel.value = to; sel.className = "adm-status-sel " + to;
+        toast("Order " + (o ? orderLabel(o) : "#" + sel.dataset.order) + " marked " + stLabel(to) + (r.paid ? " · " + money(r.paid) + " paid from the seller's wallet" : ""));
+      };
+      // Unpaid → Processing (etc.): pay from the seller's wallet with the seller's
+      // transaction password, like the seller panel. Until it's paid the row keeps its status.
+      if (needsPay(o, to)) {
+        sel.value = o.status;
+        payDialog(o, to, Number(o.total) || 0, async function (hash) {
+          var r = await api("updateOrder", { id: o.id, status: to, txPasswordHash: hash });
+          if (r.ok) marked(r);
+          return r;
+        });
+        return;
+      }
       sel.disabled = true;
-      var r = await api("updateOrder", { id: sel.dataset.order, status: sel.value });
+      var r = await api("updateOrder", { id: sel.dataset.order, status: to });
       sel.disabled = false;
-      if (!r.ok) { toast(r.error, true); return; }
-      all.forEach(function (o) { if (String(o.id) === sel.dataset.order) o.status = sel.value; });
-      sel.className = "adm-status-sel " + sel.value;
-      toast("Order #" + sel.dataset.order + " marked " + sel.value);
+      if (!r.ok) { if (o) sel.value = o.status; toast(r.error, true); return; }
+      marked(r);
     });
     $("ordersBox").addEventListener("click", async function (e) {
       var pg = e.target.closest("[data-opage]");
@@ -727,25 +742,55 @@ window.ADMIN = (function () {
           f("eoNote", "Note <span class=\"adm-opt\">optional</span>", '<input id="eoNote" type="text" maxlength="500" autocomplete="off" value="'+esc(o.note)+'">')+
         '</div>'+
         f("eoAddr", "Delivery address <span class=\"adm-opt\">optional</span>", '<textarea id="eoAddr" rows="3" maxlength="500">'+esc(o.address)+'</textarea>')+
-        '<div class="adm-ototal"><span id="eoCalc"></span><strong id="eoTotal"></strong></div>',
+        '<div class="adm-ototal"><span id="eoCalc"></span><strong id="eoTotal"></strong></div>'+
+        // Paying from the seller's wallet (shown when this change pays for the order)
+        '<div class="adm-paybox adm-paysec" id="eoPay" hidden><p id="eoPayTxt"></p><div class="adm-paybal" id="eoPayBal"></div>'+
+          f("eoPin", "Seller's 6-digit transaction password", pinField("eoPin"))+'</div>',
         async function () {
           var name = $("eoName").value.trim(), qty = Math.floor(Number($("eoQty").value) || 0);
           if (!name) { $("eoName").focus(); return "Enter the customer's name."; }
           if (qty < 1 || qty > 9999) { $("eoQty").focus(); return "Enter a quantity between 1 and 9999."; }
-          var r = await api("editOrder", { id: o.id, customerName: name, qty: qty, status: $("eoStatus").value,
+          var to = $("eoStatus").value, pin = $("eoPin").value, hash;
+          if (!$("eoPay").hidden) {
+            if (!/^\d{6}$/.test(pin)) { $("eoPin").focus(); return "Enter the seller's 6-digit transaction password to pay from their wallet."; }
+            hash = await AUTH.hash("sellertx", pin);
+          }
+          var r = await api("editOrder", { id: o.id, customerName: name, qty: qty, status: to, txPasswordHash: hash,
             customerPhone: $("eoPhone").value.trim(), address: $("eoAddr").value.trim(), note: $("eoNote").value.trim() });
-          if (!r.ok) return r.error;
-          toast("Order " + orderLabel(o) + " updated");
+          if (!r.ok) {
+            // A paid order that now costs more: the server asks for the password for the difference.
+            if (r.needPin) showPay(Number(r.amount) || 0, "This change pays <b>" + money(r.amount) + "</b> more from <b>" + esc(o.sellerName || "the seller") + "</b>'s wallet.");
+            if (r.txpw && !r.noPin) { $("eoPin").value = ""; setTimeout(function () { if ($("eoPin")) $("eoPin").focus(); }, 0); }
+            return r.error;
+          }
+          toast("Order " + orderLabel(o) + " updated" + (r.paid ? " · " + money(r.paid) + " paid from the seller's wallet" : ""));
           route();
         }, { saveLabel: "Save changes" });
+      // Show the password box when this change pays for the order (unpaid → Processing etc.).
+      function showPay(amount, text) {
+        var was = $("eoPay").hidden;
+        $("eoPay").hidden = false;
+        $("eoPayTxt").innerHTML = text;
+        if (was) $("eoPay").scrollIntoView({ behavior: "smooth", block: "nearest" });
+        loadPayBal(o, amount, $("eoPayBal"));
+      }
+      function payCheck() {
+        var q = Math.max(0, Math.floor(Number($("eoQty").value) || 0)), to = $("eoStatus").value, amt = Math.round(q * price * 100) / 100;
+        if (needsPay(o, to)) showPay(amt, "Moving this order to <b>" + esc(stLabel(to)) + "</b> pays <b>" + money(amt) + "</b> from <b>" + esc(o.sellerName || "the seller") + "</b>'s wallet.");
+        else if (!$("eoPay").hidden && (PAID_STATES.indexOf(to) < 0 || o.status === to)) { $("eoPay").hidden = true; $("eoPin").value = ""; }
+      }
       function calc() {
         var q = Math.max(0, Math.floor(Number($("eoQty").value) || 0));
         $("eoCalc").textContent = q + " × " + money(price); $("eoTotal").textContent = money(q * price);
       }
-      $("eoQty").oninput = calc;
+      wirePin($("eoPay"));
+      $("eoStatus").onchange = payCheck;
+      var _pt = 0;
+      $("eoQty").oninput = function () { calc(); clearTimeout(_pt); if (!$("eoPay").hidden) _pt = setTimeout(payCheck, 400); };
       document.querySelector(".adm-modal .adm-qty").onclick = function (e) {
         var b = e.target.closest("[data-q]"); if (!b) return;
         $("eoQty").value = Math.min(9999, Math.max(1, (Math.floor(Number($("eoQty").value) || 0)) + Number(b.dataset.q))); calc();
+        if (!$("eoPay").hidden) { clearTimeout(_pt); _pt = setTimeout(payCheck, 400); }
       };
       calc();
     }
@@ -764,6 +809,62 @@ window.ADMIN = (function () {
       nums.map(function (n) { return n === "…" ? '<span class="adm-pgap">…</span>' : btn(n, n, n === page ? " on" : "", false); }).join("")+
       btn(page + 1, "›", "", page === pages)+'</div></div>';
   }
+  // Same payment step as the seller panel: moving an unpaid order (Pending or
+  // Cancelled) to Processing / On the way / Delivered pays the order amount from
+  // the seller's wallet. Staff/admin see the seller's wallet balance and confirm.
+  var PAID_STATES = ["processing", "shipped", "delivered"];
+  function needsPay(o, to) {
+    return !!o && o.sellerId !== "" && o.sellerId != null && (o.status === "pending" || o.status === "cancelled") && PAID_STATES.indexOf(to) > -1;
+  }
+  // The seller's 6-digit transaction password field (+ show/hide eye).
+  function pinField(id) {
+    return '<div class="adm-pinwrap"><input id="'+id+'" class="adm-pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" placeholder="••••••" aria-label="Seller\'s transaction password">'+
+      '<button type="button" class="adm-pineye" data-pineye="'+id+'" aria-label="Show password" title="Show password">'+svg("eye", 18)+'</button></div>';
+  }
+  function wirePin(root) {
+    root.querySelectorAll("[data-pineye]").forEach(function (b) {
+      b.onclick = function () { var i = $(b.dataset.pineye); i.type = i.type === "password" ? "text" : "password"; i.focus(); };
+    });
+    root.querySelectorAll(".adm-pin").forEach(function (i) { i.oninput = function () { i.value = i.value.replace(/\D/g, "").slice(0, 6); }; });
+  }
+  // Wallet line inside a payment box: balance → after payment (or "not enough").
+  // Returns false when the wallet can't cover it.
+  function paintPayBal(box, w, amount) {
+    if (w < amount) {
+      box.innerHTML = "Wallet balance <b>" + money(w) + "</b> — not enough for " + money(amount) + ".<div class=\"adm-paywarn\">The seller must recharge their wallet first.</div>";
+      return false;
+    }
+    box.innerHTML = "Wallet balance <b>" + money(w) + "</b> → after payment <b>" + money(w - amount) + "</b>";
+    return true;
+  }
+  function loadPayBal(o, amount, box, onShort) {
+    box.innerHTML = '<span class="spinner"></span> Checking the seller\'s wallet…';
+    api("sellerBalance", { sellerId: o.sellerId }).then(function (r) {
+      if (!r.ok) { box.textContent = r.error || "Couldn't check the wallet — it's checked again when you pay."; return; }
+      if (!paintPayBal(box, Number(r.walletMoney) || 0, amount) && onShort) onShort();
+    }, function () { box.textContent = "Couldn't check the wallet — it's checked again when you pay."; });
+  }
+  // Same step as the seller panel: the seller's transaction password pays the
+  // order amount from their wallet. send(hash) makes the request; the popup
+  // stays open on a wrong password (5 wrong tries lock it for 15 minutes).
+  function payDialog(o, to, amount, send) {
+    modal("Pay from the seller's wallet",
+      '<div class="adm-paybox"><span class="adm-payic">'+svg("key", 24)+'</span>'+
+        '<p>Moving order <b>'+esc(orderLabel(o))+'</b> to <b>'+esc(stLabel(to))+'</b> pays <b>'+money(amount)+'</b> from <b>'+esc(o.sellerName || "the seller")+'</b>\'s wallet.</p>'+
+        '<div class="adm-paybal" id="payBal"></div></div>'+
+      f("payPin", "Seller's 6-digit transaction password", pinField("payPin")),
+      async function () {
+        var pin = $("payPin").value;
+        if (!/^\d{6}$/.test(pin)) { $("payPin").focus(); return "Enter the seller's 6-digit transaction password."; }
+        var r = await send(await AUTH.hash("sellertx", pin));
+        if (!r.ok) { $("payPin").value = ""; setTimeout(function () { if ($("payPin")) $("payPin").focus(); }, 0); return r.error || "Couldn't pay the order."; }
+      }, { saveLabel: "Pay " + money(amount), busyLabel: "Paying…" });
+    var form = document.querySelector(".adm-modal-back:last-child") || document;
+    wirePin(form);
+    loadPayBal(o, amount, $("payBal"), function () { if ($("mSave")) $("mSave").disabled = true; });
+    $("payPin").focus();
+  }
+
   // "ORP2711260231101" for staff orders (the order key), "#12" for shop orders.
   function orderLabel(o) { return /^ORP\d{13}$/.test(o.identifier || "") ? o.identifier : "#" + o.id; }
   // Small picture of an ordered product: the image saved on the order line, else

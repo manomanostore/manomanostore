@@ -346,3 +346,22 @@ html.ct-lock,html.ct-lock body{overflow:hidden !important;overscroll-behavior:no
 .ct .ct-clear:hover{background:#fdeeee;border-color:#f3c3c8}
 .ct.ct-is-full .ct-clear{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.25);color:#fff}
 .ct-text{user-select:text;-webkit-user-select:text}
+
+/* ---- Select messages (WhatsApp style): long-press / "Select messages" ---- */
+.ct-head{position:relative}
+.ct-scroll{overflow-x:hidden}
+.ct-selbar{position:absolute;inset:0;z-index:5;display:flex;align-items:center;gap:4px;padding:0 8px;background:linear-gradient(135deg,#2f6df6,#1f58e0);color:#fff;animation:ctMenu .12s ease}
+.ct-selbar[hidden]{display:none}
+.ct-selbar button{flex:none;width:42px;height:42px;border:0;border-radius:50%;background:none;color:#fff;display:grid;place-items:center;cursor:pointer;padding:0}
+.ct-selbar button:hover{background:rgba(255,255,255,.16)}
+.ct-selbar button[hidden]{display:none}
+.ct-selbar .ct-seln{flex:1;min-width:0;font-size:17px;font-weight:700;margin-left:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sp-panel.sp-site .ct-selbar{background:linear-gradient(135deg,#24395f,#16233f)}
+.ct-msg.ct-sel::before{content:"";position:absolute;left:-16px;right:-16px;top:-3px;bottom:-3px;background:rgba(47,109,246,.17);pointer-events:none}
+.ct-msg.ct-sel .ct-bubble{z-index:1}
+.ct-selecting .ct-msg{cursor:pointer}
+.ct-msg,.ct-msg *{-webkit-tap-highlight-color:transparent}
+.ct-selecting .ct-bubble,.ct-selecting .ct-act{-webkit-user-select:none;user-select:none}
+.ct-selecting .ct-act{display:none}
+/* Phones: no browser text selection / search popup on a long-press — it selects the message instead */
+@media (hover:none){ .ct-msg .ct-bubble{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none} }

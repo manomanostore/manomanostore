@@ -137,7 +137,7 @@ var PERMS = {
   deleteCategory: ["superadmin", "manager"], saveVendor: ADMIN_ROLES,
   deleteVendor: ["superadmin", "manager"], importCatalog: ["superadmin", "manager"],
   saveBanner: ["superadmin", "manager"], deleteBanner: ["superadmin", "manager"],
-  listWallet: ADMIN_ROLES, walletFeed: ADMIN_ROLES, addTx: ADMIN_ROLES, updateTx: ["superadmin", "manager"], setGuarantee: ADMIN_ROLES, sellerBank: ADMIN_ROLES, saveSellerBank: ADMIN_ROLES, listPackages: ADMIN_ROLES, savePackage: ["superadmin", "manager"],
+  listWallet: ADMIN_ROLES, walletFeed: ADMIN_ROLES, addTx: ADMIN_ROLES, updateTx: ["superadmin", "manager"], setGuarantee: ADMIN_ROLES, sellerBank: ADMIN_ROLES, sellerBalance: ADMIN_ROLES, saveSellerBank: ADMIN_ROLES, listPackages: ADMIN_ROLES, savePackage: ["superadmin", "manager"],
   listAdmins: ["superadmin"], saveAdmin: ["superadmin"], deleteAdmin: ["superadmin"],
   chatList: ADMIN_ROLES, chatThread: ADMIN_ROLES, chatSend: ADMIN_ROLES, chatDelete: ["superadmin"], chatClear: ["superadmin"], chatImage: ADMIN_ROLES,
   sellerShop: ADMIN_ROLES, placeOrder: ADMIN_ROLES, editOrder: ADMIN_ROLES, deleteOrder: ADMIN_ROLES,
@@ -2306,6 +2306,7 @@ function adminCall(b) {
       updateTx:        function () { return withLock(function () { return adminUpdateTx(p); }); },
       setGuarantee:    function () { return withLock(function () { return adminSetGuarantee(p, me.data); }); },
       sellerBank:      function () { return adminSellerBank(p, me.data); },
+      sellerBalance:   function () { return adminSellerBalance(p, me.data); },
       listPackages:    function () { return { packages: loadPackages().list }; },
       savePackage:     function () { return withLock(function () { return adminSavePackage(p); }); },
       saveSellerBank:  function () { return withLock(function () { return adminSaveSellerBank(p, me.data); }); },
@@ -2398,8 +2399,56 @@ function adminUpdateOrder(p, meData) {
   else if (adminRole(meData) === "staff") return { ok: false, error: "You can only manage your own sellers' orders." };
   var patch = { id: row.id, status: p.status };
   if (row.total === "" || isNaN(Number(row.total))) patch.total = orderItemsTotal(safeParse(row.itemsJson));
+  var pay = orderPayPatch(row, p.status, orderRec(row).total, p.txPasswordHash);   // same payment rule as the seller panel
+  if (pay.error) return pay.error;
+  for (var k in pay.patch) patch[k] = pay.patch[k];
+  if (pay.patch.paid_amount !== undefined) ensureColumns("orders", ["paid_amount", "paidAt"]);
   var res = saveRecord("orders", patch, function () { return ""; });
-  return res.ok ? { ok: true } : res;
+  return res.ok ? { ok: true, paid: pay.paid || 0 } : res;
+}
+
+// The seller-panel payment rule, for staff/admin too: an order that moves from
+// Pending (or Cancelled) to Processing / On the way / Delivered is paid from the
+// seller's wallet — the order amount, which must be in the wallet. Moving it
+// back to Pending or Cancelled refunds it (see orderPaidActive). When a paid
+// order's amount changes (quantity edited), the payment follows it.
+// A payment needs the SELLER's 6-digit transaction password (pinHash =
+// AUTH.hash("sellertx", pin) from the browser) — for staff/admin too. Wrong
+// tries count towards the seller's 5-try lock (checkTxPassword).
+// Returns { patch, paid } or { error }. Orders without a seller aren't paid.
+var ORDER_PAID_STATES = ["processing", "shipped", "delivered"];
+function orderPayPatch(row, toStatus, newTotal, pinHash) {
+  var sid = row.seller_id, from = orderStatus(row.status);
+  if (sid === "" || sid == null || ORDER_PAID_STATES.indexOf(toStatus) < 0) return { patch: {} };
+  var amount = round2(newTotal), active = orderPaidActive(row), paidNow = active ? round2(row.paid_amount) : 0;
+  if (ORDER_PAID_STATES.indexOf(from) > -1 && !active) return { patch: {} };   // older order moved on before payments existed: leave as it was
+  if (active && amount === paidNow) return { patch: {} };                     // already paid this amount
+  if (!(amount > 0)) return { error: { ok: false, error: "This order has no amount to pay." } };
+  var bal = sellerBalances(sid), need = round2(amount - paidNow);             // paid orders only need the difference
+  var v = readRows("sellers").filter(function (r) { return String(r.id) === String(sid); })[0] || {};
+  if (need > 0 && bal.walletMoney < need) {
+    return { error: { ok: false, insufficient: true, error: "Insufficient wallet balance: " + (v.shopName || "the seller") + " has $" + bal.walletMoney.toFixed(2) +
+      " in their wallet and this order needs $" + need.toFixed(2) + ". The seller must recharge their wallet first." } };
+  }
+  if (need > 0) {   // money leaves the wallet → the seller's transaction password
+    if (!String(v.txPasswordHash || ""))
+      return { error: { ok: false, txpw: true, noPin: true, error: (v.shopName || "This seller") + " hasn't set a transaction password yet. Set one for them in Sellers → Edit seller, then try again." } };
+    if (!pinHash)
+      return { error: { ok: false, txpw: true, needPin: true, amount: need, walletMoney: bal.walletMoney,
+        error: "Enter the seller's transaction password to pay $" + need.toFixed(2) + " from their wallet." } };
+    var pinErr = checkTxPassword(v, pinHash);
+    if (pinErr) return { error: pinErr };
+  }
+  return { patch: { paid_amount: amount, paidAt: active ? (row.paidAt || istNow()) : istNow() }, paid: need > 0 ? need : 0 };
+}
+
+// Staff/admin: a seller's wallet figures (before paying an order for them).
+function adminSellerBalance(p, meData) {
+  var sid = p.sellerId, deny = ownsSellerCheck(sid, meData);
+  if (deny) return deny;
+  if (!readRows("sellers").some(function (r) { return String(r.id) === String(sid); })) return { ok: false, error: "Seller not found." };
+  var b = sellerBalances(sid);
+  return { walletMoney: b.walletMoney, withdrawable: b.withdrawable, guaranteeMoney: b.guaranteeMoney };
 }
 
 // Order key shown to staff/sellers: "ORP" + date/time in IST + 3 random digits
@@ -2442,12 +2491,17 @@ function adminEditOrder(p, meData) {
   if (ORDER_STATUSES.indexOf(p.status) < 0) return { ok: false, error: "Invalid order status." };
   var items = o.items.length ? o.items : [];
   if (items.length) items[0].qty = qty;
-  var res = saveRecord("orders", {
+  var patch = {
     id: row.id, customer_name: name, customer_phone: String(p.customerPhone || "").trim().slice(0, 30),
     address: String(p.address || "").trim().slice(0, 500), note: String(p.note || "").trim().slice(0, 500),
     itemsJson: JSON.stringify(items), total: orderItemsTotal(items), status: p.status
-  }, function () { return ""; });
-  return res.ok ? { ok: true, total: orderItemsTotal(items) } : res;
+  };
+  var pay = orderPayPatch(row, p.status, patch.total, p.txPasswordHash);   // same payment rule as the seller panel
+  if (pay.error) return pay.error;
+  for (var k in pay.patch) patch[k] = pay.patch[k];
+  if (pay.patch.paid_amount !== undefined) ensureColumns("orders", ["paid_amount", "paidAt"]);
+  var res = saveRecord("orders", patch, function () { return ""; });
+  return res.ok ? { ok: true, total: orderItemsTotal(items), paid: pay.paid || 0 } : res;
 }
 
 /* --------------------------- generic CRUD -------------------------------- */

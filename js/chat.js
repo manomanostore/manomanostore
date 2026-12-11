@@ -24,6 +24,8 @@ window.CHAT = (function () {
       copiedImg: "Image copied — paste it anywhere", copyImgFail: "Couldn't copy this image", copyImgNo: "This browser can't copy images — right-click the photo to save it", del: "Delete message", deleted: "Message deleted",
       delAsk: "Delete this message? It will be removed for the seller too.", clear: "Clear conversation",
       clearAsk: "Delete every message in this conversation? This can't be undone.", cleared: "Conversation cleared", more: "Message options",
+      select: "Select messages", nSel: "{n} selected", cancelSel: "Cancel selection", copiedN: "{n} messages copied", you: "You",
+      delN: "Delete {n} messages", delAskN: "Delete these {n} messages? They will be removed for the seller too.", deletedN: "{n} messages deleted",
       chips: ["Withdrawal not received", "Deposit not credited", "Shop verification", "Product question"]
     },
     hi: {
@@ -38,6 +40,8 @@ window.CHAT = (function () {
       copiedImg: "इमेज कॉपी हो गई — कहीं भी पेस्ट करें", copyImgFail: "यह इमेज कॉपी नहीं हो सकी", copyImgNo: "यह ब्राउज़र इमेज कॉपी नहीं कर सकता — इमेज सेव करने के लिए उस पर राइट-क्लिक करें", del: "संदेश हटाएँ", deleted: "संदेश हटा दिया गया",
       delAsk: "यह संदेश हटाएँ? यह सेलर के लिए भी हट जाएगा।", clear: "बातचीत साफ़ करें",
       clearAsk: "इस बातचीत के सभी संदेश हटाएँ? इसे वापस नहीं लाया जा सकता।", cleared: "बातचीत साफ़ कर दी गई", more: "संदेश विकल्प",
+      select: "संदेश चुनें", nSel: "{n} चुने गए", cancelSel: "चयन रद्द करें", copiedN: "{n} संदेश कॉपी हुए", you: "आप",
+      delN: "{n} संदेश हटाएँ", delAskN: "ये {n} संदेश हटाएँ? ये सेलर के लिए भी हट जाएँगे।", deletedN: "{n} संदेश हटा दिए गए",
       chips: ["निकासी नहीं मिली", "जमा राशि नहीं जुड़ी", "शॉप वेरिफ़िकेशन", "प्रोडक्ट से जुड़ा सवाल"]
     }
   };
@@ -83,7 +87,8 @@ window.CHAT = (function () {
     img: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m4 18 5-5 4 4 3-3 4 4"/>',
     alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/>',
     copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
-    trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>'
+    trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
+    check: '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.7 2.7L16 9.8"/>'
   };
   function svg(name, size, extra) {
     return '<svg width="' + (size || 20) + '" height="' + (size || 20) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"' + (extra || "") + ">" + ICON[name] + "</svg>";
@@ -311,7 +316,7 @@ window.CHAT = (function () {
     function render(forceBottom) {
       if (!loaded) return;
       var stick = forceBottom || nearBottom(), list = els.list;
-      var it = items(), have = {};
+      var it = items(), have = {}, live = {};
       Array.prototype.forEach.call(list.children, function (el) { have[el.getAttribute("data-k")] = el; });
       it.forEach(function (x, i) {
         var el = have[x.key];
@@ -323,8 +328,13 @@ window.CHAT = (function () {
         delete have[x.key];
         if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null);
         el._m = x.m;
+        if (x.m) { el.classList.toggle("ct-sel", !!sel[x.key]); live[x.key] = 1; }
       });
       Object.keys(have).forEach(function (k) { have[k].remove(); });
+      // selected messages that are gone (deleted elsewhere) drop out of the selection
+      var lost = Object.keys(sel).filter(function (k) { return !live[k]; });
+      lost.forEach(function (k) { delete sel[k]; });
+      if (lost.length || selecting) paintSelBar();
       if (!it.length) list.innerHTML = emptyHtml(); else { var e = list.querySelector(".ct-empty"); if (e) e.remove(); }
       paintTicks();
       if (stick) toBottom();
@@ -489,8 +499,8 @@ window.CHAT = (function () {
     var menu = null;
     function closeMenu() { if (menu) { menu.remove(); menu = null; } document.removeEventListener("mousedown", outside, true); }
     function outside(e) { if (menu && !menu.contains(e.target)) closeMenu(); }
-    function copyText(t) {
-      var done = function () { flash(L.copied); };
+    function copyText(t, msg) {
+      var done = function () { flash(msg || L.copied); };
       if (navigator.clipboard && window.isSecureContext) {
         navigator.clipboard.writeText(t).then(done, function () { legacyCopy(t) && done(); });
       } else if (legacyCopy(t)) done();
@@ -544,7 +554,7 @@ window.CHAT = (function () {
       if (m.text) acts.push(["copy", svg("copy", 16), L.copy]);
       imgs.forEach(function (u, i) { acts.push(["img" + i, svg("img", 16), imgs.length > 1 ? L.copyImgN.replace("{n}", i + 1) : L.copyImg]); });
       if (canDel) acts.push(["del", svg("trash", 16), L.del]);
-      if (!acts.length) return;
+      acts.push(["select", svg("check", 16), L.select]);
       menu = document.createElement("div"); menu.className = "ct-menu"; menu.setAttribute("role", "menu");
       menu.innerHTML = acts.map(function (a) { return '<button type="button" role="menuitem" data-do="' + a[0] + '"' + (a[0] === "del" ? ' class="danger"' : "") + ">" + a[1] + "<span>" + esc(a[2]) + "</span></button>"; }).join("");
       root.appendChild(menu);
@@ -557,7 +567,8 @@ window.CHAT = (function () {
       menu.addEventListener("click", async function (e) {
         var btn = e.target.closest("[data-do]"); if (!btn) return;
         var what = btn.getAttribute("data-do"); closeMenu();
-        if (what === "copy") copyText(m.text);
+        if (what === "select") startSelect(row);
+        else if (what === "copy") copyText(m.text);
         else if (/^img\d+$/.test(what)) copyImage(m, imgs[Number(what.slice(3))]);
         else if (what === "del") {
           var yes = opts.confirm ? await opts.confirm({ title: L.del, message: L.delAsk, confirmLabel: L.del }) : window.confirm(L.delAsk);
@@ -568,24 +579,141 @@ window.CHAT = (function () {
       });
       setTimeout(function () { document.addEventListener("mousedown", outside, true); }, 0);
     }
+    /* ---------------- select messages (WhatsApp style) ----------------
+       Phones: long-press a message to select it, then tap more messages to add
+       or remove them. Desktop: "Select messages" in the message menu, then click.
+       A bar over the header copies them all at once (one message = its text;
+       several = "[time, date] Name: text" lines, like WhatsApp), copies a
+       photo, or deletes them (when this panel may delete). */
+    var sel = {}, selecting = false, selBar = null, skipClick = 0;
+    function rowKey(row) { return row && row.getAttribute("data-k"); }
+    function selMsgs() { return all().filter(function (m) { return sel[m._pending ? "t" + m._tmp : "m" + m.id]; }); }
+    function selRow(m) { return els.list.querySelector('[data-k="' + (m._pending ? "t" + m._tmp : "m" + m.id) + '"]'); }
+    function startSelect(row) {
+      if (!row || !row._m) return;
+      closeMenu(); selecting = true; root.classList.add("ct-selecting");
+      toggleSel(row, true);
+      try { if (navigator.vibrate) navigator.vibrate(25); } catch (e) {}
+    }
+    function toggleSel(row, on) {
+      var k = rowKey(row); if (!k || !row._m) return;
+      var want = on === undefined ? !sel[k] : on;
+      if (want) sel[k] = 1; else delete sel[k];
+      row.classList.toggle("ct-sel", want);
+      paintSelBar();
+    }
+    function endSelect() {
+      sel = {}; selecting = false; root.classList.remove("ct-selecting");
+      Array.prototype.forEach.call(els.list.querySelectorAll(".ct-sel"), function (r) { r.classList.remove("ct-sel"); });
+      paintSelBar();
+    }
+    function imgsOf(m) { return (localImgs[m.id] && localImgs[m.id].length ? localImgs[m.id] : (m.images || [])).filter(Boolean); }
+    function paintSelBar() {
+      var ms = selMsgs(), n = ms.length;
+      if (!n) { selecting = false; root.classList.remove("ct-selecting"); if (selBar) selBar.hidden = true; return; }
+      if (!selBar) {
+        selBar = document.createElement("div"); selBar.className = "ct-selbar";
+        selBar.innerHTML = '<button type="button" data-sel="x">' + svg("close", 22) + '</button><b class="ct-seln"></b>' +
+          '<button type="button" data-sel="copy">' + svg("copy", 21) + '</button>' +
+          '<button type="button" data-sel="img">' + svg("img", 21) + '</button>' +
+          '<button type="button" data-sel="del">' + svg("trash", 21) + '</button>';
+        els.head.appendChild(selBar);
+        selBar.addEventListener("click", function (e) {
+          var b = e.target.closest("[data-sel]"); if (!b) return;
+          var w = b.getAttribute("data-sel");
+          if (w === "x") endSelect(); else if (w === "copy") copySelected(); else if (w === "img") copySelectedImage(); else if (w === "del") deleteSelected();
+        });
+      }
+      selBar.hidden = false;
+      selBar.querySelector(".ct-seln").textContent = L.nSel.replace("{n}", n);
+      var t = function (k, label, show) { var b = selBar.querySelector('[data-sel="' + k + '"]'); b.title = label; b.setAttribute("aria-label", label); b.hidden = !show; };
+      t("x", L.cancelSel, true);
+      t("copy", L.copy, ms.some(function (m) { return m.text; }));
+      t("img", L.copyImg, n === 1 && imgsOf(ms[0]).length > 0);
+      t("del", n > 1 ? L.delN.replace("{n}", n) : L.del, !!opts.onDelete && ms.every(function (m) { return !m._pending && m.id != null; }));
+    }
+    function dmy(d) { var k = dayKey(d).split("-"); return k[2] + "/" + k[1] + "/" + k[0]; }
+    function nameOf(m) {
+      if (m.sender === me) return (opts.showAgent && m.adminName && String(m.adminId) !== String(opts.myAdminId)) ? m.adminName : L.you;
+      return els.title.textContent || "";
+    }
+    function copySelected() {
+      var ms = selMsgs().filter(function (m) { return m.text || imgsOf(m).length; });
+      if (!ms.length) return;
+      var txt = ms.length === 1 ? (ms[0].text || "") : ms.map(function (m) {
+        return "[" + timeIST(m.createdAt) + ", " + dmy(m.createdAt) + "] " + nameOf(m) + ": " + (m.text || "📷 " + L.photo);
+      }).join("\n");
+      if (!txt) return;
+      copyText(txt, ms.length > 1 ? L.copiedN.replace("{n}", ms.length) : L.copied);
+      endSelect();
+    }
+    function copySelectedImage() {
+      var m = selMsgs()[0]; if (!m) return;
+      var imgs = imgsOf(m), row = selRow(m);
+      endSelect();
+      if (imgs.length === 1) copyImage(m, imgs[0]);
+      else if (row) openMenu(row);   // several photos → pick which one
+    }
+    async function deleteSelected() {
+      var ms = selMsgs().filter(function (m) { return !m._pending && m.id != null; });
+      if (!ms.length || !opts.onDelete) return;
+      var n = ms.length, ask = n > 1 ? L.delAskN.replace("{n}", n) : L.delAsk, title = n > 1 ? L.delN.replace("{n}", n) : L.del;
+      var yes = opts.confirm ? await opts.confirm({ title: title, message: ask, confirmLabel: title }) : window.confirm(ask);
+      if (!yes) return;
+      endSelect();
+      var done = 0, err = "";
+      for (var i = 0; i < ms.length; i++) {
+        var r; try { r = await opts.onDelete(ms[i]); } catch (x) { r = { ok: false, error: x.message }; }
+        if (r && r.ok) { removeLocal(ms[i].id); done++; } else err = (r && r.error) || L.offline;
+      }
+      flash(err || (done > 1 ? L.deletedN.replace("{n}", done) : L.deleted));
+    }
+    // While selecting, a tap/click on a message toggles it (no links, photos or menus).
+    els.list.addEventListener("click", function (e) {
+      if (Date.now() < skipClick) { skipClick = 0; e.preventDefault(); e.stopImmediatePropagation(); return; }   // the click that ends a long-press
+      if (!selecting) return;
+      var row = e.target.closest(".ct-msg"); if (!row || !row._m) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      toggleSel(row);
+    }, true);
     els.list.addEventListener("click", function (e) {
       var a = e.target.closest("[data-act]"); if (!a) return;
       e.stopPropagation(); openMenu(a.closest(".ct-msg"));
     }, true);
-    // right-click (desktop) / long-press (Android) on a message bubble
-    els.list.addEventListener("contextmenu", function (e) {
-      var bub = e.target.closest(".ct-bubble"); if (!bub || e.target.closest("a")) return;
-      e.preventDefault(); openMenu(bub.closest(".ct-msg"));
-    });
-    // long-press for iPhone (no contextmenu event there)
-    var lpTimer = null;
+    // Long-press (phones): select the message (or add it to the selection).
+    var lpTimer = null, lpRow = null, lpAt = 0, lpX = 0, lpY = 0, lpFired = false;
+    function longPress() {
+      lpTimer = null; if (!lpRow) return;
+      lpFired = true; skipClick = Date.now() + 1500;   // until the finger lifts (narrowed on touchend)
+      if (selecting) toggleSel(lpRow, true); else startSelect(lpRow);
+      lpRow = null;
+    }
     els.list.addEventListener("touchstart", function (e) {
-      var bub = e.target.closest(".ct-bubble"); if (!bub) return;
-      clearTimeout(lpTimer); lpTimer = setTimeout(function () { openMenu(bub.closest(".ct-msg")); }, 550);
+      var row = e.target.closest(".ct-msg"); if (!row || !row._m || !e.target.closest(".ct-bubble, .ct-msg")) return;
+      var t = e.touches[0]; lpRow = row; lpAt = Date.now(); lpX = t.clientX; lpY = t.clientY; lpFired = false;
+      clearTimeout(lpTimer); lpTimer = setTimeout(longPress, 450);
     }, { passive: true });
-    ["touchend", "touchmove", "touchcancel"].forEach(function (ev) { els.list.addEventListener(ev, function () { clearTimeout(lpTimer); }, { passive: true }); });
+    els.list.addEventListener("touchmove", function (e) {
+      var t = e.touches[0]; if (!lpTimer || !t) return;
+      if (Math.abs(t.clientX - lpX) > 10 || Math.abs(t.clientY - lpY) > 10) { clearTimeout(lpTimer); lpTimer = null; lpRow = null; }   // scrolling
+    }, { passive: true });
+    ["touchend", "touchcancel"].forEach(function (ev) { els.list.addEventListener(ev, function () {
+      clearTimeout(lpTimer); lpTimer = null; lpRow = null;
+      // Only the click this lift produces is swallowed — the next tap toggles normally.
+      if (lpFired) { lpFired = false; skipClick = Date.now() + 350; }
+    }, { passive: true }); });
+    // Right-click (desktop) opens the message menu; on phones the long-press
+    // also fires "contextmenu" — stop the browser's own menu / text selection.
+    els.list.addEventListener("contextmenu", function (e) {
+      var row = e.target.closest(".ct-msg"); if (!row || !row._m) return;
+      var touch = Date.now() - lpAt < 1500;
+      if (touch) { e.preventDefault(); if (lpTimer) { clearTimeout(lpTimer); longPress(); } return; }
+      if (e.target.closest("a")) return;
+      e.preventDefault();
+      if (selecting) toggleSel(row); else openMenu(row);
+    });
     els.scroll.addEventListener("scroll", closeMenu, { passive: true });
-    document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeMenu(); });
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape") { closeMenu(); if (selecting) endSelect(); } });
     if (els.clear) els.clear.addEventListener("click", async function () {
       var yes = opts.confirm ? await opts.confirm({ title: L.clear, message: L.clearAsk, confirmLabel: L.clear }) : window.confirm(L.clearAsk);
       if (!yes) return;
@@ -613,7 +741,9 @@ window.CHAT = (function () {
 
     return {
       setHeader: setHeader,
-      setLang: function (l) { lang = l; L = DICT[l] || DICT.en; paintLabels(); Array.prototype.forEach.call(els.list.children, function (el) { el._sig = null; }); render(); },
+      setLang: function (l) { lang = l; L = DICT[l] || DICT.en; paintLabels(); Array.prototype.forEach.call(els.list.children, function (el) { el._sig = null; }); render(); if (selecting) paintSelBar(); },
+      selecting: function () { return selecting; },
+      endSelect: endSelect,
       refresh: function () { poll().then(schedule, schedule); },
       focus: function () { els.text.focus(); },
       layout: layout,
