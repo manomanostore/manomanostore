@@ -521,6 +521,15 @@ window.ADMIN = (function () {
 
   /* -------------------------------- orders -------------------------------- */
   var orderFilter = "", orderSeller = "", orderPage = 1, ORDERS_PER_PAGE = 10;
+  // The chosen seller's product cards, a page at a time (kept after creating an
+  // order). A page is always full rows: 3 rows on wide screens (4 a row → 12,
+  // 5 a row → 15), 5 rows of 2 on phones (10).
+  var shopPage = 1;
+  function shopPerPage() {
+    var box = $("ordShop"), w = box ? box.clientWidth - 40 : 900;   // minus the card's padding
+    var cols = window.innerWidth <= 640 ? 2 : Math.max(1, Math.floor((w + 14) / (170 + 14)));   // .adm-pgrid: minmax(170px,1fr), gap 14px
+    return cols <= 2 ? cols * 5 : cols * 3;
+  }
   async function viewOrders() {
     var res = await api("listOrders");
     if (!res.ok) throw new Error(res.error);
@@ -559,7 +568,7 @@ window.ADMIN = (function () {
       '<section class="adm-card adm-flush" id="ordersBox"></section>';
     draw();
     loadShop();
-    $("ordSeller").onchange = function () { orderSeller = this.value; orderFilter = ""; orderPage = 1; draw(); loadShop(); };
+    $("ordSeller").onchange = function () { orderSeller = this.value; orderFilter = ""; orderPage = 1; shopPage = 1; draw(); loadShop(); };
     $("ordStatus").onchange = function () { orderFilter = this.value; orderPage = 1; draw(); };
     $("ordRefresh").onclick = function () { route(); };
 
@@ -575,11 +584,32 @@ window.ADMIN = (function () {
       if (sid !== orderSeller || !$("ordShop")) return;     // switched seller meanwhile
       if (!r.ok) { box.innerHTML = '<div class="msg err">'+esc(r.error || "Couldn't load products.")+'</div>'; return; }
       shopItems = (r.products || []).filter(function (p) { return p.status !== "hidden"; });
+      drawShop(s);
+    }
+    if (!window._admShopResize) {
+      window._admShopResize = true;
+      var _rt = 0;
+      window.addEventListener("resize", function () {
+        clearTimeout(_rt);
+        _rt = setTimeout(function () {
+          var f = window._admDrawShop; if (!f || !$("ordShop") || !f.per) return;
+          var per = shopPerPage(); if (per === f.per) return;
+          shopPage = Math.floor(((shopPage - 1) * f.per) / per) + 1; f(f.s);
+        }, 200);
+      });
+    }
+    window._admDrawShop = drawShop;
+    function drawShop(s) {
+      var box = $("ordShop"); if (!box) return;
+      var per = shopPerPage(), pages = Math.max(1, Math.ceil(shopItems.length / per));
+      shopPage = Math.min(Math.max(1, shopPage), pages);
+      var from = (shopPage - 1) * per, pageItems = shopItems.slice(from, from + per);
+      drawShop.per = per; drawShop.s = s;
       box.innerHTML = '<div class="adm-card adm-shop">'+
         '<div class="adm-shop-head"><h3>'+esc(sellerName(s))+' — products</h3><span class="adm-cell-sub">'+
           (shopItems.length ? shopItems.length + " product" + (shopItems.length === 1 ? "" : "s") + " · tap one to create an order" : "")+'</span></div>'+
         (shopItems.length
-          ? '<div class="adm-pgrid">'+shopItems.map(function (p) {
+          ? '<div class="adm-pgrid">'+pageItems.map(function (p) {
               // qty = units still available (bought − delivered)
               var left = Math.max(0, Number(p.qty) || 0), bought = p.bought != null ? Number(p.bought) : null, out = left <= 0;
               return '<button type="button" class="adm-pcard'+(out ? ' soldout' : '')+'" data-sp="'+esc(p.id)+'"'+(out ? ' disabled title="Sold out — the seller needs to add more stock"' : '')+'>'+
@@ -588,10 +618,17 @@ window.ADMIN = (function () {
                   '<div class="adm-pmeta"><strong>'+money(p.price)+'</strong><span>'+(out ? '<b class="adm-soldout">Sold out</b>' : 'In shop: '+esc(left)+(bought != null && bought !== left ? ' of '+esc(bought) : ''))+'</span></div>'+
                   '<span class="adm-pcta">'+(out ? 'Seller must restock' : svg("plus", 15)+' Create order')+'</span></div>'+
               '</button>';
-            }).join("")+'</div>'
+            }).join("")+'</div>'+
+            // Its own page buttons, so they don't move the orders table below
+            '<div class="adm-shop-pager">'+pager(shopPage, pages, from + 1, from + pageItems.length, shopItems.length).replace(/data-opage=/g, "data-spage=")+'</div>'
           : '<div class="adm-empty" style="padding:26px"><h3>No products</h3><p>This seller hasn\'t added any products to their shop yet.</p></div>')+
       '</div>';
       box.querySelector(".adm-shop").onclick = function (e) {
+        var pg = e.target.closest("[data-spage]");
+        if (pg) {
+          if (!pg.disabled) { shopPage = Number(pg.dataset.spage) || 1; drawShop(s); $("ordShop").scrollIntoView({ behavior: "smooth", block: "start" }); }
+          return;
+        }
         var b = e.target.closest("[data-sp]"); if (!b) return;
         var p = shopItems.filter(function (x) { return String(x.id) === b.dataset.sp; })[0];
         if (p) orderForm(s, p);

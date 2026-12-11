@@ -366,6 +366,7 @@ a.adm-kpi:hover{transform:translateY(-2px);box-shadow:var(--shadow-lg)}
 .adm-shop-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:14px}
 .adm-shop-head h3{margin:0;font-size:16px}
 .adm-pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:14px}
+.adm-shop-pager .adm-pager{margin:16px -2px 0;padding:14px 0 0;border-top:1px solid var(--line)}
 .adm-pcard{display:flex;flex-direction:column;text-align:left;padding:0;border:1.5px solid var(--line);border-radius:14px;background:var(--card);overflow:hidden;cursor:pointer;font:inherit;color:var(--ink);
   transition:border-color .15s,box-shadow .15s,transform .15s}
 .adm-pcard:hover{border-color:#9db8f9;box-shadow:0 10px 24px rgba(20,40,100,.12);transform:translateY(-2px)}
