@@ -369,6 +369,17 @@
   .sd-pprofit{font-size:12px;font-weight:700;color:var(--ok);margin-top:4px}
   .sd-prate{display:block;font-size:11px;color:var(--amber);font-weight:700;margin-top:3px}
   .sd-empty{text-align:center;color:var(--muted);padding:40px 0;font-size:14px}
+  /* Shimmer placeholders while a view loads */
+  .sd-sk{display:block;border-radius:8px;background:linear-gradient(90deg,#e9edf4 25%,#f5f7fb 37%,#e9edf4 63%);background-size:400% 100%;animation:sdsk 1.3s ease infinite}
+  @keyframes sdsk{0%{background-position:100% 50%}100%{background-position:0 50%}}
+  .sd-skcard{pointer-events:none}
+  .sd-skcard .sd-sk.img{aspect-ratio:1/1;border-radius:0}
+  .sd-skcard .sd-pbody{display:flex;flex-direction:column;gap:9px;padding:12px}
+  .sd-skrows{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:14px}
+  .sd-skrow{display:flex;align-items:center;gap:12px}
+  .sd-skrow .sd-sk.th{width:42px;height:42px;flex:none;border-radius:10px}
+  .sd-skrow .sd-skl{flex:1;display:flex;flex-direction:column;gap:7px}
+  @media (prefers-reduced-motion:reduce){.sd-sk{animation:none}}
   .sd-green{color:var(--ok)}
 
   /* My Products table */
@@ -639,7 +650,7 @@
     .sd-guarantee{display:none}
     .sd-grid2{grid-template-columns:1fr}
   }
-  @media (max-width:560px){ .sd-cards{grid-template-columns:1fr 1fr} .sd-body{padding:16px} .sd-who-tx,.sd-who .sd-ch{display:none} .sd-who{padding:4px} }
+  @media (max-width:560px){ .sd-cards{grid-template-columns:1fr 1fr} .sd-body{padding:16px} .sd-who-tx,.sd-who .sd-ch{display:none} .sd-who{padding:4px} .sd-acct-head .sd-who-tx{display:block;min-width:0} }
   /* Small phones: keep the top bar inside the screen (it used to push the page
      ~60px wider than the phone, cutting off the account button). */
   @media (max-width:560px){
@@ -1079,13 +1090,13 @@
 
 <div class="sd-toast" id="sdToast"></div>
 
-<script src="js/config.js?v=20261211a"></script>
+<script src="js/config.js?v=20261211b"></script>
 <script src="js/i18n.js?v=20261210a"></script>
 <script src="js/visit.js?v=20261128zf"></script>
 <script src="js/ui.js?v=20261130a"></script>
 <script src="js/auth.js?v=20261127zi"></script>
 <script src="js/login.js?v=20261130a"></script>
 <script src="js/chat.js?v=20261128v"></script>
-<script src="js/seller-dashboard.js?v=20261210d"></script>
+<script src="js/seller-dashboard.js?v=20261211a"></script>
 </body>
 </html>

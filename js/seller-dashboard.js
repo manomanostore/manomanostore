@@ -595,21 +595,58 @@
     } catch (x) { btns.forEach(function (b) { if (b) b.disabled = false; }); toast("Can't reach the server right now."); }
   }
 
+  // Shimmer placeholders while data loads (product cards / table rows).
+  function skelCards(n) {
+    var s = "";
+    for (var i = 0; i < n; i++) s += '<div class="sd-pcard sd-skcard" aria-hidden="true"><span class="sd-sk img"></span><div class="sd-pbody">' +
+      '<span class="sd-sk" style="height:13px;width:90%"></span><span class="sd-sk" style="height:13px;width:60%"></span>' +
+      '<span class="sd-sk" style="height:16px;width:40%"></span><span class="sd-sk" style="height:34px;width:100%;border-radius:10px"></span></div></div>';
+    return s;
+  }
+  function skelRows(n) {
+    var s = '<div class="sd-skrows" aria-busy="true" aria-label="' + esc(T("sd.loading")) + '">';
+    for (var i = 0; i < n; i++) s += '<div class="sd-skrow"><span class="sd-sk th"></span><div class="sd-skl">' +
+      '<span class="sd-sk" style="height:12px;width:' + (70 - (i % 3) * 12) + '%"></span><span class="sd-sk" style="height:10px;width:35%"></span></div>' +
+      '<span class="sd-sk" style="height:24px;width:70px;border-radius:999px"></span></div>';
+    return s + "</div>";
+  }
+  // The shop's saved catalog (js/data.js keeps it in localStorage) — shown at
+  // once, then refreshed from the server in the background.
+  var CATALOG_KEY = "mm_sheet_catalog_v1";
+  function savedCatalog() {
+    try { var d = JSON.parse(localStorage.getItem(CATALOG_KEY) || "null"); return d && d.products && d.products.length ? d : null; } catch (e) { return null; }
+  }
+  function useCatalog(products, cats) {
+    store.products = products || []; store.cats = cats || [];
+    store.byId = {}; store.products.forEach(function (p) { store.byId[p.id] = p; });
+  }
+
   async function ensureStorehouse() {
     if (store.loaded) return;
     store.loaded = true;
-    $("stGrid").innerHTML = ""; $("stCount").textContent = T("sd.loading");
+    var saved = savedCatalog(), shown = "";
+    if (saved) {   // instant: the saved copy, refreshed below
+      useCatalog(saved.products, saved.categories); fillCatSelect(); loadMyIds(); renderStore();
+      shown = JSON.stringify([saved.products, saved.categories]);
+    } else {
+      $("stEmpty").hidden = true; $("stPager").innerHTML = ""; fillCatSelect();
+      $("stGrid").innerHTML = skelCards(8); $("stCount").textContent = T("sd.loading");
+    }
+    fetchWallet(false).then(renderSelPanel);
     try {
       var r = await fetch(CONFIG.API_URL + "?action=getProducts");
       var j = await r.json();
-      store.products = j.products || []; store.cats = j.categories || [];
-      store.byId = {}; store.products.forEach(function (p) { store.byId[p.id] = p; });
+      if (!j.ok) throw new Error(j.error || "load");
+      try { localStorage.setItem(CATALOG_KEY, JSON.stringify({ at: Date.now(), categories: j.categories || [], products: j.products || [], banners: j.banners || [] })); } catch (x) {}
+      if (JSON.stringify([j.products || [], j.categories || []]) === shown) return;   // nothing changed
+      useCatalog(j.products, j.categories);
       fillCatSelect();
       loadMyIds();
       renderStore();
-      fetchWallet(false).then(renderSelPanel);
     } catch (e) {
+      if (saved) return;   // keep showing the saved copy
       store.loaded = false;
+      $("stGrid").innerHTML = "";
       var empty = $("stEmpty"); empty.hidden = false; empty.textContent = "Can't load products.";
       $("stCount").textContent = "";
     }
@@ -737,7 +774,7 @@
     fetchOrders().then(function () { if (mine.loaded && !$("viewProducts").hidden) renderMy(); });
     if (mine.loaded) { renderMy(); return; }
     mine.loaded = true;
-    $("mpGrid").innerHTML = ""; $("mpCount").textContent = T("sd.loading");
+    $("mpGrid").innerHTML = skelRows(6); $("mpPager").innerHTML = ""; $("mpEmpty").hidden = true; $("mpCount").textContent = T("sd.loading");
     try {
       var r = await fetch(CONFIG.API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify({ action: "sellerProducts", token: session.token }) });
@@ -746,7 +783,7 @@
       mine.products = ((j.ok && j.products) || []).slice().sort(function (a, b) { return (Number(b.id) || 0) - (Number(a.id) || 0); });
       myIds = {}; mine.products.forEach(function (p) { myIds[p.productId] = true; });
       renderMy();
-    } catch (e) { mine.loaded = false; var empty = $("mpEmpty"); empty.hidden = false; empty.textContent = "Can't load products."; $("mpCount").textContent = ""; }
+    } catch (e) { mine.loaded = false; $("mpGrid").innerHTML = ""; var empty = $("mpEmpty"); empty.hidden = false; empty.textContent = "Can't load products."; $("mpCount").textContent = ""; }
   }
 
   function onMyClick(e) {
@@ -843,9 +880,11 @@
 
   async function ensureWallet() {
     $("wlEmpty").hidden = true;
+    if (wallet.data) renderWallet();               // instant, refreshed below
+    else $("wlHist").innerHTML = skelRows(5);
     var d = await fetchWallet(true);   // re-login if the session is stale
     if (d) renderWallet();
-    else { var e = $("wlEmpty"); e.hidden = false; e.textContent = "Can't load wallet."; }
+    else if (!wallet.data) { $("wlHist").innerHTML = ""; var e = $("wlEmpty"); e.hidden = false; e.textContent = "Can't load wallet."; }
   }
 
   // Offline recharge (deposit) or guarantee recharge modal.
@@ -1265,7 +1304,7 @@
       btn(page + 1, "›", page === pages ? " dis" : "") + (extra || "") + "</div></div>";
   }
   function ensureOrders() {
-    if (!orders.list) { $("ordGrid").innerHTML = '<p class="sd-empty">' + esc(T("sd.loading")) + "</p>"; $("ordEmpty").hidden = true; }
+    if (!orders.list) { $("ordGrid").innerHTML = skelRows(6); $("ordEmpty").hidden = true; }
     else renderOrders();
     fetchOrders().then(function () { if (!$("viewOrders").hidden) renderOrders(); });
   }

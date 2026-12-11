@@ -149,7 +149,7 @@ var PERMS = {
 function doGet(e) {
   var action = (e && e.parameter && e.parameter.action) || "health";
   try {
-    if (action === "getProducts") return json({ ok: true, categories: readCategories(), products: readProducts(false), banners: readBanners(false) });
+    if (action === "getProducts") return ContentService.createTextOutput(publicCatalogJson()).setMimeType(ContentService.MimeType.JSON);
     if (action === "searchShops") return json(searchShops(e.parameter.q));
     if (action === "getShop")     return json(getShop(e.parameter.id));
     if (action === "setupAdmin")  return json(withLock(function () { return setupAdmin(e.parameter || {}); }));
@@ -199,6 +199,37 @@ function doPost(e) {
     return json({ ok: false, error: String(err) });
   }
 }
+
+/* --------------------------- Catalog cache --------------------------------
+   The public catalog (categories + products + banners) is what every shop
+   visitor and the seller Storehouse load, so it's kept ready in the script
+   cache for 2 minutes instead of being rebuilt from three tabs every time.
+   Saving or deleting a product, category or banner clears it at once; a change
+   typed straight into the Sheet shows within 2 minutes. Stored in pieces
+   because one cache entry holds at most 100 KB. */
+var CATALOG_CACHE_SECS = 120, CATALOG_PIECE = 30000;   // 30k chars ≤ 90 KB even in UTF-8
+function publicCatalogJson() {
+  var cache = CacheService.getScriptCache();
+  try {
+    var meta = String(cache.get("catalog_meta") || "").split("|");
+    if (meta.length === 2) {
+      var keys = [], n = Number(meta[1]);
+      for (var i = 0; i < n; i++) keys.push("catalog_" + meta[0] + "_" + i);
+      var got = cache.getAll(keys), out = "";
+      for (var k = 0; k < n; k++) { if (got[keys[k]] == null) { out = null; break; } out += got[keys[k]]; }
+      if (out) return out;
+    }
+  } catch (e) {}
+  var s = JSON.stringify({ ok: true, categories: readCategories(), products: readProducts(false), banners: readBanners(false) });
+  try {
+    var ver = String(Date.now()), parts = {}, count = Math.ceil(s.length / CATALOG_PIECE);
+    for (var j = 0; j < count; j++) parts["catalog_" + ver + "_" + j] = s.substr(j * CATALOG_PIECE, CATALOG_PIECE);
+    cache.putAll(parts, CATALOG_CACHE_SECS);
+    cache.put("catalog_meta", ver + "|" + count, CATALOG_CACHE_SECS);
+  } catch (e) {}
+  return s;
+}
+function dropCatalogCache() { try { CacheService.getScriptCache().remove("catalog_meta"); } catch (e) {} }
 
 /* ------------------------------ Visitors ---------------------------------- */
 
@@ -383,7 +414,7 @@ function blockVisitor(p, meData) {
 function visitorHeaders(sh) {
   var hdr = sheetHeaders("visitors");
   SHEETS.visitors.headers.forEach(function (h) {
-    if (hdr.indexOf(h) < 0) { sh.getRange(1, hdr.length + 1).setValue(h); hdr.push(h); }
+    if (hdr.indexOf(h) < 0) { sh.getRange(1, hdr.length + 1).setValue(h); hdr.push(h); dropRowsCache(); }
   });
   return hdr;
 }
@@ -435,6 +466,7 @@ function visitorBadge() {
 function clearVisitors() {
   var sh = sheet("visitors"), n = sh.getLastRow() - 1;
   if (n > 0) sh.deleteRows(2, n);
+  dropRowsCache();
   CacheService.getScriptCache().remove("visit_blocked");
   return { cleared: Math.max(n, 0) };
 }
@@ -576,7 +608,7 @@ function sellerLinkPhone(b) {
 function ensureColumns(key, names) {
   var sh = sheet(key);
   var have = sh.getRange(1, 1, 1, Math.max(sh.getLastColumn(), 1)).getValues()[0].map(function (x) { return String(x == null ? "" : x).trim(); });
-  names.forEach(function (h) { if (have.indexOf(h) < 0) { sh.getRange(1, have.length + 1).setValue(h); have.push(h); } });
+  names.forEach(function (h) { if (have.indexOf(h) < 0) { sh.getRange(1, have.length + 1).setValue(h); have.push(h); dropRowsCache(); } });
 }
 
 // "YYYY-MM-DD" from a sheet value (text or a Date the sheet converted).
@@ -665,6 +697,7 @@ function endSessions(kind, userId) {
 function purgeSessions(drop) {
   var sh = sheet("sessions"), rows = readRows("sessions");
   for (var i = rows.length - 1; i >= 0; i--) if (rows[i].id === "" || drop(rows[i])) sh.deleteRow(i + 2);
+  dropRowsCache();
 }
 
 // Resolve a seller from their sign-in token (throws AUTH: … when invalid/expired).
@@ -1363,6 +1396,7 @@ function ensureWalletVisitorColumn() {
   if (g < 0) { ensureColumns("wallet", ["total_visitor"]); return; }
   sh.insertColumnAfter(g + 1);
   sh.getRange(1, g + 2).setValue("total_visitor");
+  dropRowsCache();
 }
 
 // Sellers for the admin panel: staff only get the sellers who registered with
@@ -1782,8 +1816,16 @@ function cleanProduct(o) {
   };
 }
 
+// Each tab is read from the Sheet at most ONCE per request (reads are the slow
+// part: a seller's wallet alone used to read Orders 4 times, the admin wallet
+// page did it for every seller). The cache holds the raw values; every call
+// still builds fresh objects, so callers may change them freely. It's emptied
+// whenever this request writes (saveRecord, appendNamed, …) and when it takes
+// or releases the lock, so a save always works on the current data.
+var _rowsCache = {};
+function dropRowsCache() { _rowsCache = {}; }
 function readRows(key) {
-  var rows = sheet(key).getDataRange().getValues();
+  var rows = _rowsCache[key] || (_rowsCache[key] = sheet(key).getDataRange().getValues());
   if (rows.length < 2) return [];
   var h = rows[0], out = [];
   for (var i = 1; i < rows.length; i++) {
@@ -1805,6 +1847,7 @@ function sheetHeaders(key) {
 
 // Append a record placing each field under its matching header column by NAME.
 function appendNamed(key, rec) {
+  dropRowsCache();
   var sh = sheet(key), hdr = sheetHeaders(key), r = sh.getLastRow() + 1;
   (SHEETS[key].textCols || []).forEach(function (name) { var c = hdr.indexOf(name) + 1; if (c > 0) sh.getRange(r, c).setNumberFormat("@"); });
   var row = hdr.map(function (h) { return rec[h] === undefined || rec[h] === null ? "" : rec[h]; });
@@ -1826,10 +1869,12 @@ function importCatalog(data) {
   });
   writeRows("categories", cats);
   writeRows("products", prods);
+  dropCatalogCache();
   return { categories: cats.length, products: prods.length };
 }
 
 function writeRows(key, items) {
+  dropRowsCache();
   var headers = SHEETS[key].headers, sh = sheet(key);
   sh.clearContents();
   var rows = [headers].concat(items.map(function (it) {
@@ -1879,6 +1924,7 @@ function chatMark(sellers, sender, status, upToId) {
     n++;
   }
   if (!n) return 0;
+  dropRowsCache();
   [cSt, cDel, cSeen].forEach(function (c) {
     if (c > -1) sh.getRange(2, c + 1, vals.length - 1, 1).setValues(vals.slice(1).map(function (r) { return [r[c]]; }));
   });
@@ -2128,6 +2174,7 @@ function findAdmin(sh, username) {
 }
 
 function writeAdminRow(sh, index, data) {
+  dropRowsCache();
   sh.getRange(index, 2, 1, data.length - 1).setValues([data.slice(1).map(function (v) { return v === null || v === undefined ? "" : String(v); })]);
 }
 
@@ -2384,6 +2431,7 @@ function adminEditOrder(p, meData) {
 function saveRecord(key, obj, validate) {
   var err = validate(obj);
   if (err) return { ok: false, error: err };
+  dropRowsCache();
   var cfg = SHEETS[key], sh = sheet(key), now = key === "orders" ? istNow() : new Date().toISOString();
   var hdr = sheetHeaders(key);                     // position by the REAL columns
   var idx = obj.id ? findRowById(sh, obj.id) : 0;
@@ -2406,6 +2454,7 @@ function saveRecord(key, obj, validate) {
 }
 
 function deleteRecord(key, id) {
+  dropRowsCache();
   var sh = sheet(key), idx = findRowById(sh, id);
   if (!idx) return { ok: false, error: "Record not found." };
   sh.deleteRow(idx);
@@ -2423,6 +2472,7 @@ function deleteIfUnused(key, id, fkCol, label) {
 function deleteCategoryRec(id) {
   var cur = readRows("categories").filter(function (c) { return String(c.id) === String(id); })[0];
   var res = deleteIfUnused("categories", id, "cat_id", "category");
+  dropCatalogCache();
   if (res.ok && cur && cur.cat_img_url) deleteDriveFile(cur.cat_img_url);
   return res;
 }
@@ -2439,6 +2489,7 @@ function deleteSellerRec(id) {
 function deleteProductRec(id) {
   var cur = readRows("products").filter(function (x) { return String(x.id) === String(id); })[0];
   var res = deleteRecord("products", id);
+  dropCatalogCache();
   if (res.ok) {
     if (cur) parseImages(cur.imageUrl_json).forEach(function (u) { if (/drive\.google\.com/i.test(u)) deleteDriveFile(u); });
     try { var it = driveImagesFolder("products").getFoldersByName(String(id)); while (it.hasNext()) it.next().setTrashed(true); } catch (e) {}
@@ -2515,6 +2566,7 @@ function saveCategoryRec(p) {
     delete p.imageData;
   }
   var res = withLock(function () { return saveRecord("categories", p, validateCategory); });
+  dropCatalogCache();
   if (!res.ok) { if (url) deleteDriveFile(url); return res; }
   if (oldUrl && p.cat_img_url && oldUrl !== p.cat_img_url) deleteDriveFile(oldUrl);
   return res;
@@ -2583,6 +2635,7 @@ function saveProductRec(p) {
     p.imageUrl_json = JSON.stringify(all);
     return saveRecord("products", p, validateProduct);
   });
+  dropCatalogCache();
   if (!res.ok) { uploads.forEach(deleteDriveFile); return res; }
 
   // 3) File the new photos under products/images/<id>/ (their URLs don't change)
@@ -2665,6 +2718,7 @@ function saveBannerRec(p) {
     delete p.imageData;
   }
   var res = withLock(function () { return saveRecord("banners", p, validateBanner); });
+  dropCatalogCache();
   if (!res.ok) { if (url) deleteDriveFile(url); return res; }
   if (oldUrl && p.image_url && oldUrl !== p.image_url) deleteDriveFile(oldUrl);
   return res;
@@ -2673,6 +2727,7 @@ function deleteBannerRec(id, matchUrl) {
   if ((id === "" || id == null) && matchUrl) id = bannerRowIdByUrl(matchUrl);
   var cur = readRows("banners").filter(function (b) { return String(b.id) === String(id); })[0];
   var res = deleteRecord("banners", id);
+  dropCatalogCache();
   if (res.ok && cur && cur.image_url) deleteDriveFile(cur.image_url);
   return res;
 }
@@ -2832,6 +2887,7 @@ function findRowById(sh, id) {
 // Append a row, formatting text columns as text first so Sheets doesn't turn
 // "0123456789" into the number 123456789.
 function appendRowAsText(sh, values) {
+  dropRowsCache();
   var key = Object.keys(SHEETS).filter(function (k) { return SHEETS[k].name === sh.getName(); })[0];
   var cfg = SHEETS[key], row = sh.getLastRow() + 1;
   (cfg.textCols || []).forEach(function (name) {
@@ -2861,7 +2917,8 @@ var LOCK_WAIT_MS = 30000;
 function withLock(fn, waitMs) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(waitMs || LOCK_WAIT_MS)) return { ok: false, busy: true, error: "Server is busy, please try again." };
-  try { return fn(); } finally { lock.releaseLock(); }
+  dropRowsCache();   // read what's in the Sheet now, not before the wait
+  try { return fn(); } finally { dropRowsCache(); lock.releaseLock(); }
 }
 // Move one of our Drive files (by its URL) into a folder. The file id — and so
 // the stored URL — stays the same.
