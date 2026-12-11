@@ -155,7 +155,8 @@ window.CHAT = (function () {
   // opts: { root, me: "seller"|"support", fetch, send, lang, header: { title,
   //   subtitle, avatar, initial, badge }, onBack, onAuth, onUnread, showAgent,
   //   myAdminId, pollMs, chips: bool, their: { avatar, initial },
-//   onEdit(m, text) → { ok, message } — edit your own message (optional) }
+//   onEdit(m, text) → { ok, message } — edit your own message sent today (optional),
+//   editAny: bool — may edit ANY message, any day (superadmin) }
   function create(opts) {
     var root = opts.root, me = opts.me, lang = opts.lang || "en", L = DICT[lang] || DICT.en;
     var msgs = [], byId = {}, pending = [], seq = 0;
@@ -483,11 +484,15 @@ window.CHAT = (function () {
     /* ---- edit your own message (WhatsApp style: the text goes back into the
        composer with an "Edit message" bar; ✓ saves, ✕ / Esc cancels) ---- */
     function canEdit(m) {
-      if (!opts.onEdit || !m || m._pending || m.id == null || m.sender !== me) return false;
+      if (!opts.onEdit || !m || m._pending || m.id == null) return false;
       if (!m.text && !imgsOf(m).length) return false;
+      // superadmin: any message in the conversation, any day
+      if (opts.editAny) return true;
+      if (m.sender !== me) return false;
       // admin panel: only what YOU sent, not another admin's reply
       if (opts.myAdminId != null && me === "support" && String(m.adminId) !== String(opts.myAdminId)) return false;
-      return true;
+      // staff / manager / seller: only messages sent today (IST)
+      return dayKey(m.createdAt) === dayKey(Date.now());
     }
     function startEdit(m) {
       if (!canEdit(m)) return;

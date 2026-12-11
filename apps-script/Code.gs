@@ -1928,6 +1928,7 @@ function chatMsgPublic(r) {
            createdAt: r.createdAt, seenAt: r.seenAt || "", forwarded: truthy(r.forwarded), editedAt: chatIso(r.editedAt) };
 }
 function chatIso(x) { return x instanceof Date ? x.toISOString() : String(x || ""); }
+function chatDay(x) { var t = chatMs(x); return t ? Utilities.formatDate(new Date(t), "Asia/Kolkata", "yyyy-MM-dd") : ""; }   // IST calendar day
 function chatMs(x) { var d = x instanceof Date ? x : new Date(x); return isNaN(d) ? 0 : d.getTime(); }
 
 // Move messages FROM `sender` up to `status` (never backwards). `sellers` is a
@@ -2032,9 +2033,10 @@ function chatSendMsg(sellerId, sender, adminData, text, images) {
 }
 
 // Edit the text of one message in seller `sellerId`'s conversation. `mine(row)`
-// says whether the person asking wrote it — only your own messages can be
-// edited. Photos stay as they were. Call inside withLock.
-function chatEditMsg(sellerId, id, text, mine) {
+// says whether the person asking may edit it (their own message). Unless
+// `anyDay` (superadmin), only a message sent TODAY (IST) can be edited.
+// Photos stay as they were. Call inside withLock.
+function chatEditMsg(sellerId, id, text, mine, anyDay) {
   text = String(text == null ? "" : text).replace(/\r\n?/g, "\n").trim().slice(0, 4000);
   ensureColumns("messages", SHEETS.messages.headers);
   var sh = sheet("messages"), vals = sh.getDataRange().getValues(), h = vals[0].map(function (x) { return String(x == null ? "" : x).trim(); });
@@ -2043,6 +2045,7 @@ function chatEditMsg(sellerId, id, text, mine) {
     if (String(vals[i][cId]) !== String(id) || String(vals[i][cSel]) !== String(sellerId)) continue;
     var row = {}; h.forEach(function (k, c) { row[k] = vals[i][c]; });
     if (!mine(row)) return { ok: false, error: "You can only edit messages you sent." };
+    if (!anyDay && chatDay(row.createdAt) !== chatDay(new Date())) return { ok: false, error: "You can only edit messages sent today." };
     if (!text && !parseImages(row.images_json).length) return { ok: false, error: "A message can't be empty." };
     if (text === String(row.text || "")) return { ok: true, message: chatMsgPublic(row) };
     var now = new Date().toISOString();
@@ -2063,7 +2066,7 @@ function sellerChat(b) {
     r.ok = true; return r;
   } catch (err) { return authErr(err); }
 }
-// A seller edits one of their OWN messages.
+// A seller edits one of their OWN messages, sent today.
 function sellerChatEdit(b) {
   try {
     var me = requireSeller(b.token);
@@ -2227,10 +2230,12 @@ function adminChatClear(p, meData) {
   return { cleared: n };
 }
 
-// Admin/manager/staff edit a message THEY sent (not another admin's, nor the seller's).
+// Manager/staff edit a message THEY sent today (not another admin's, nor the
+// seller's). The superadmin may edit any message in the conversation, any day.
 function adminChatEdit(p, meData) {
   var sid = p.sellerId, deny = adminChatAllowed(sid, meData);
   if (deny) return deny;
+  if (adminRole(meData) === "superadmin") return chatEditMsg(sid, p.id, p.text, function () { return true; }, true);
   return chatEditMsg(sid, p.id, p.text, function (r) { return String(r.sender) === "support" && String(r.admin_id) === String(meData[A.id]); });
 }
 function adminChatSend(p, meData) {

@@ -2099,8 +2099,10 @@ window.ADMIN = (function () {
                 subtitle: esc(contact ? contact + " · " : "") + "Seller #" + esc(s.id) +
                   (s.shopStatus === "verified" ? ' · <span style="color:#12a150;font-weight:600">Verified</span>' : "") },
       fetch: function (sinceId, mark, editSince) { return call("chatThread", { sinceId: sinceId, mark: mark, editSince: editSince }); },
-      // Edit a message you sent yourself (the server checks it's yours).
+      // Edit: staff/manager only their own messages from today; the superadmin
+      // any message, any day (the server checks the same rules).
       onEdit: function (m, text) { return call("chatEdit", { id: m.id, text: text }); },
+      editAny: role() === "superadmin",
       send: function (m) { return call("chatSend", { text: m.text, images: m.images }); },
       // Superadmin only: delete a message / clear the whole conversation.
       getImage: function (m, url) { return call("chatImage", { url: url }); },
