@@ -7,7 +7,7 @@ window.CATEGORY = (function () {
     var u = new URLSearchParams(location.search);
     return { cat: u.get("cat"), q: u.get("q"), badge: u.get("badge"), deals: u.get("deals"), all: u.get("all"), order: u.get("order") };
   }
-
+ 
   async function init() {
     var p = params();
 
