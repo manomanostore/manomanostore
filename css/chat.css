@@ -383,3 +383,4 @@ html.ct-lock,html.ct-lock body{overflow:hidden !important;overscroll-behavior:no
 /* "Edited" next to the time */
 .ct-edited{font-size:11px;font-style:italic;opacity:.8;margin-right:4px}
 .ct-send,.ct-attach,.ct-editx,.ct-selbar button,.ct-menu button{-webkit-tap-highlight-color:transparent}
+@media (hover:none){ .ct-menu{min-width:190px} .ct-menu button{padding:12px;font-size:15px} }   /* phones: a tap on a message opens this menu */

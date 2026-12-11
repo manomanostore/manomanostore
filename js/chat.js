@@ -575,8 +575,13 @@ window.CHAT = (function () {
     });
     /* ---------------- message menu: copy / delete ---------------- */
     var menu = null;
-    function closeMenu() { if (menu) { menu.remove(); menu = null; } document.removeEventListener("mousedown", outside, true); }
-    function outside(e) { if (menu && !menu.contains(e.target)) closeMenu(); }
+    function closeMenu() { if (menu) { menu.remove(); menu = null; } document.removeEventListener("mousedown", outside, true); document.removeEventListener("touchstart", outside, true); }
+    var tapClosed = null;   // the message whose menu a tap just closed (so that tap doesn't reopen it)
+    function outside(e) {
+      if (!menu || menu.contains(e.target)) return;
+      var r = e.target.closest && e.target.closest(".ct-msg"); tapClosed = r && r === menu._row ? r : null;
+      closeMenu();
+    }
     function copyText(t, msg) {
       var done = function () { flash(msg || L.copied); };
       if (navigator.clipboard && window.isSecureContext) {
@@ -635,7 +640,7 @@ window.CHAT = (function () {
       if (opts.onForward && !m._pending && m.id != null) acts.push(["fwd", svg("fwd", 16), L.fwd]);
       if (canDel) acts.push(["del", svg("trash", 16), L.del]);
       acts.push(["select", svg("check", 16), L.select]);
-      menu = document.createElement("div"); menu.className = "ct-menu"; menu.setAttribute("role", "menu");
+      menu = document.createElement("div"); menu.className = "ct-menu"; menu.setAttribute("role", "menu"); menu._row = row;
       menu.innerHTML = acts.map(function (a) { return '<button type="button" role="menuitem" data-do="' + a[0] + '"' + (a[0] === "del" ? ' class="danger"' : "") + ">" + a[1] + "<span>" + esc(a[2]) + "</span></button>"; }).join("");
       root.appendChild(menu);
       var b = row.querySelector(".ct-bubble").getBoundingClientRect(), rr = root.getBoundingClientRect();
@@ -659,7 +664,7 @@ window.CHAT = (function () {
           if (r && r.ok) { removeLocal(m.id); flash(L.deleted); } else flash((r && r.error) || L.offline);
         }
       });
-      setTimeout(function () { document.addEventListener("mousedown", outside, true); }, 0);
+      setTimeout(function () { document.addEventListener("mousedown", outside, true); document.addEventListener("touchstart", outside, true); }, 0);
     }
     /* ---------------- select messages (WhatsApp style) ----------------
        Phones: long-press a message to select it, then tap more messages to add
@@ -778,6 +783,17 @@ window.CHAT = (function () {
       var a = e.target.closest("[data-act]"); if (!a) return;
       e.stopPropagation(); openMenu(a.closest(".ct-msg"));
     }, true);
+    // Phones have no ⌄ button (no hover): a tap on a message opens the same
+    // menu as on desktop — Copy text, Edit (own messages), … Select messages.
+    // Photos, links and the retry/chip buttons keep their own tap action.
+    var noHover = window.matchMedia && matchMedia("(hover: none)").matches;
+    els.list.addEventListener("click", function (e) {
+      if (!noHover || selecting) return;
+      if (e.target.closest("[data-img], a, button, [data-chip]")) return;
+      var row = e.target.closest(".ct-msg"), again = row === tapClosed; tapClosed = null;
+      if (!row || !row._m || !e.target.closest(".ct-bubble") || again) return;   // 2nd tap on the same message closes it
+      openMenu(row);
+    });
     // Long-press (phones): select the message (or add it to the selection).
     var lpTimer = null, lpRow = null, lpAt = 0, lpX = 0, lpY = 0, lpFired = false;
     function longPress() {
