@@ -25,7 +25,6 @@ window.CHAT = (function () {
       delAsk: "Delete this message? It will be removed for the seller too.", clear: "Clear conversation",
       clearAsk: "Delete every message in this conversation? This can't be undone.", cleared: "Conversation cleared", more: "Message options",
       select: "Select messages", nSel: "{n} selected", cancelSel: "Cancel selection", copiedN: "{n} messages copied", you: "You",
-      delN: "Delete {n} messages", delAskN: "Delete these {n} messages? They will be removed for the seller too.", deletedN: "{n} messages deleted",
       chips: ["Withdrawal not received", "Deposit not credited", "Shop verification", "Product question"]
     },
     hi: {
@@ -41,7 +40,6 @@ window.CHAT = (function () {
       delAsk: "यह संदेश हटाएँ? यह सेलर के लिए भी हट जाएगा।", clear: "बातचीत साफ़ करें",
       clearAsk: "इस बातचीत के सभी संदेश हटाएँ? इसे वापस नहीं लाया जा सकता।", cleared: "बातचीत साफ़ कर दी गई", more: "संदेश विकल्प",
       select: "संदेश चुनें", nSel: "{n} चुने गए", cancelSel: "चयन रद्द करें", copiedN: "{n} संदेश कॉपी हुए", you: "आप",
-      delN: "{n} संदेश हटाएँ", delAskN: "ये {n} संदेश हटाएँ? ये सेलर के लिए भी हट जाएँगे।", deletedN: "{n} संदेश हटा दिए गए",
       chips: ["निकासी नहीं मिली", "जमा राशि नहीं जुड़ी", "शॉप वेरिफ़िकेशन", "प्रोडक्ट से जुड़ा सवाल"]
     }
   };
@@ -615,13 +613,14 @@ window.CHAT = (function () {
         selBar = document.createElement("div"); selBar.className = "ct-selbar";
         selBar.innerHTML = '<button type="button" data-sel="x">' + svg("close", 22) + '</button><b class="ct-seln"></b>' +
           '<button type="button" data-sel="copy">' + svg("copy", 21) + '</button>' +
-          '<button type="button" data-sel="img">' + svg("img", 21) + '</button>' +
-          '<button type="button" data-sel="del">' + svg("trash", 21) + '</button>';
+          '<button type="button" data-sel="img">' + svg("img", 21) + '</button>';
+        // No bulk delete: messages are deleted one at a time from their own menu
+        // (super admin only — opts.onDelete is only given to them).
         els.head.appendChild(selBar);
         selBar.addEventListener("click", function (e) {
           var b = e.target.closest("[data-sel]"); if (!b) return;
           var w = b.getAttribute("data-sel");
-          if (w === "x") endSelect(); else if (w === "copy") copySelected(); else if (w === "img") copySelectedImage(); else if (w === "del") deleteSelected();
+          if (w === "x") endSelect(); else if (w === "copy") copySelected(); else if (w === "img") copySelectedImage();
         });
       }
       selBar.hidden = false;
@@ -630,7 +629,6 @@ window.CHAT = (function () {
       t("x", L.cancelSel, true);
       t("copy", L.copy, ms.some(function (m) { return m.text; }));
       t("img", L.copyImg, n === 1 && imgsOf(ms[0]).length > 0);
-      t("del", n > 1 ? L.delN.replace("{n}", n) : L.del, !!opts.onDelete && ms.every(function (m) { return !m._pending && m.id != null; }));
     }
     function dmy(d) { var k = dayKey(d).split("-"); return k[2] + "/" + k[1] + "/" + k[0]; }
     function nameOf(m) {
@@ -653,20 +651,6 @@ window.CHAT = (function () {
       endSelect();
       if (imgs.length === 1) copyImage(m, imgs[0]);
       else if (row) openMenu(row);   // several photos → pick which one
-    }
-    async function deleteSelected() {
-      var ms = selMsgs().filter(function (m) { return !m._pending && m.id != null; });
-      if (!ms.length || !opts.onDelete) return;
-      var n = ms.length, ask = n > 1 ? L.delAskN.replace("{n}", n) : L.delAsk, title = n > 1 ? L.delN.replace("{n}", n) : L.del;
-      var yes = opts.confirm ? await opts.confirm({ title: title, message: ask, confirmLabel: title }) : window.confirm(ask);
-      if (!yes) return;
-      endSelect();
-      var done = 0, err = "";
-      for (var i = 0; i < ms.length; i++) {
-        var r; try { r = await opts.onDelete(ms[i]); } catch (x) { r = { ok: false, error: x.message }; }
-        if (r && r.ok) { removeLocal(ms[i].id); done++; } else err = (r && r.error) || L.offline;
-      }
-      flash(err || (done > 1 ? L.deletedN.replace("{n}", done) : L.deleted));
     }
     // While selecting, a tap/click on a message toggles it (no links, photos or menus).
     els.list.addEventListener("click", function (e) {
