@@ -166,18 +166,18 @@ function doPost(e) {
   var action = body.action || "";
   try {
     switch (action) {
-      case "registerSeller":return json(withLock(function () { return registerSeller(body); }));
+      case "registerSeller":return json(registerSeller(body));          // uploads first, locks only to write the row
       case "sellerLogin":   return json(withLock(function () { return sellerLogin(body); }));
       case "sellerLinkPhone":return json(withLock(function () { return sellerLinkPhone(body); }));
-      case "sellerProfile": return json(withLock(function () { return sellerUpdateProfile(body); }));
+      case "sellerProfile": return json(sellerUpdateProfile(body));     // uploads first, locks only to write the row
       case "sellerPassword":return json(withLock(function () { return sellerChangePassword(body); }));
       case "sellerProducts":    return json(sellerListProducts(body));
-      case "sellerAddProducts": return json(withLock(function () { return sellerAddProducts(body); }));
+      case "sellerAddProducts": return json(sellerAddProducts(body));   // reads first, locks only for one batched write
       case "sellerRemoveProduct":return json(withLock(function () { return sellerRemoveProduct(body); }));
       case "sellerWallet":   return json(sellerWallet(body));
       case "sellerBank":     return json(sellerBankGet(body));
       case "sellerBankSave": return json(withLock(function () { return sellerBankSave(body); }));
-      case "sellerDeposit":  return json(withLock(function () { return sellerDeposit(body); }));
+      case "sellerDeposit":  return json(sellerDeposit(body));          // uploads first, locks only to write the row
       case "sellerWithdraw": return json(withLock(function () { return sellerWithdraw(body); }));
       case "sellerChat":     return json(sellerChat(body));
       case "sellerOrders":   return json(sellerOrders(body));
@@ -236,7 +236,9 @@ function logVisit(b) {
   var cache = CacheService.getScriptCache(), ck = "visit_" + Utilities.base64EncodeWebSafe(vid + "|" + rec.area + "|" + rec.user).slice(0, 200);
   if (cache.get(ck)) return { ok: true, skipped: true, blocked: blocked };
   cache.put(ck, "1", 600);
-  return withLock(function () {
+  // A visit is never worth making a seller or admin wait: try the lock briefly
+  // and skip this one if the server is busy (the next visit is counted).
+  var out0 = withLock(function () {
     var sh = sheet("visitors"), hdr = visitorHeaders(sh), data = sh.getDataRange().getValues();
     var col = function (name) { return hdr.indexOf(name); };
     var cV = col("visitor_id"), cIp = col("ip"), cUa = col("user_agent"), cSc = col("screen"), cL = col("lastSeen"), cC = col("createdAt");
@@ -257,8 +259,12 @@ function logVisit(b) {
     }
     var out;
     if (!hits.length) {
+      // New device: insert it as row 2 (newest at the top) instead of
+      // appending and re-sorting the whole sheet.
       rec.id = nextId(sh); rec.createdAt = rec.lastSeen; rec.visits = 1;
-      appendNamed("visitors", rec);
+      sh.insertRowsAfter(1, 1);
+      (SHEETS.visitors.textCols || []).forEach(function (name) { if (col(name) > -1) sh.getRange(2, col(name) + 1).setNumberFormat("@"); });
+      sh.getRange(2, 1, 1, hdr.length).setValues([hdr.map(function (h) { return rec[h] === undefined || rec[h] === null ? "" : rec[h]; })]);
       out = { ok: true, created: true, blocked: blocked };
     } else {
       // Keep the oldest row (first seen), add up every row's visit count, refresh the rest.
@@ -273,11 +279,13 @@ function logVisit(b) {
       for (var k = hits.length - 1; k > 0; k--) sh.deleteRow(hits[k]);   // bottom-up so row numbers stay valid
       // A blocked device's IP/visitor id may have changed: refresh the blocked list.
       if (wasBlocked) { cache.remove("visit_blocked"); blocked = true; }
+      // Just seen → move this one row to the top (cheap) rather than sorting.
+      if (keep > 2) sh.moveRows(sh.getRange(keep + ":" + keep), 2);
       out = { ok: true, updated: true, visits: visits, blocked: blocked };
     }
-    sortVisitors(sh, hdr);
     return out;
-  });
+  }, 4000);
+  return out0.busy ? { ok: true, skipped: true, blocked: blocked } : out0;
 }
 
 // One device = one record, whichever browser it uses: same public IP + device
@@ -464,25 +472,33 @@ function registerSeller(b) {
   if (codes.indexOf(invite.toUpperCase()) < 0)
     return { ok: false, error: "Invalid invitation code." };
 
-  var sh = sheet("sellers");
   var pid = loginId(phone);
-  if (readRows("sellers").some(function (v) { return (email && normId(v.email) === email) || (pid && loginId(v.phone) === pid); }))
-    return { ok: false, error: "A seller account with that email or mobile already exists." };
+  var taken = function () { return readRows("sellers").some(function (v) { return (email && normId(v.email) === email) || (pid && loginId(v.phone) === pid); }); };
+  if (taken()) return { ok: false, error: "A seller account with that email or mobile already exists." };
 
-  var id = nextId(sh), now = new Date().toISOString(), code = invite.toUpperCase();
-  var rec = {
-    id: id, name: name.slice(0, 80), email: email, phone: phone,
-    status: 0, shop_status: 0, createdAt: now, updatedAt: now, shopName: shop.slice(0, 100),
-    passwordHash: b.passwordHash, staff_code: code, certType: String(b.certType || ""),
-    certFront: saveSellerDoc(b.certFront, id, "front"), certBack: saveSellerDoc(b.certBack, id, "back"),
-    invite: code
-  };
-  // Registered with BOTH email and mobile → also keep the mobile-salted hash so
-  // they can sign in with either.
-  if (email && pid.length >= 6 && b.passwordHashPhone) rec.passwordHashPhone = String(b.passwordHashPhone);
-  rec.txPasswordHash = txPasswordStore(id, b.txPasswordHash);
-  ensureColumns("sellers", ["passwordHashPhone", "txPasswordHash"]);
-  appendNamed("sellers", rec);
+  // Certificates go up to Drive BEFORE taking the lock (uploads are slow);
+  // they're filed under seller/images/<id>/ once the id exists.
+  var docFolder = (b.certFront || b.certBack) ? stagingFolder("seller") : null;
+  var front = saveSellerDoc(b.certFront, docFolder, "front"), back = saveSellerDoc(b.certBack, docFolder, "back");
+  var res = withLock(function () {
+    if (taken()) return { ok: false, error: "A seller account with that email or mobile already exists." };
+    var sh = sheet("sellers"), id = nextId(sh), now = new Date().toISOString(), code = invite.toUpperCase();
+    var rec = {
+      id: id, name: name.slice(0, 80), email: email, phone: phone,
+      status: 0, shop_status: 0, createdAt: now, updatedAt: now, shopName: shop.slice(0, 100),
+      passwordHash: b.passwordHash, staff_code: code, certType: String(b.certType || ""),
+      certFront: front, certBack: back, invite: code
+    };
+    // Registered with BOTH email and mobile → also keep the mobile-salted hash so
+    // they can sign in with either.
+    if (email && pid.length >= 6 && b.passwordHashPhone) rec.passwordHashPhone = String(b.passwordHashPhone);
+    rec.txPasswordHash = txPasswordStore(id, b.txPasswordHash);
+    ensureColumns("sellers", ["passwordHashPhone", "txPasswordHash"]);
+    appendNamed("sellers", rec);
+    return { ok: true, id: id };
+  });
+  if (!res.ok) { deleteDriveFile(front); deleteDriveFile(back); return res; }
+  if (front || back) { var mine = driveChild(driveImagesFolder("seller"), String(res.id)); moveDriveFile(front, mine); moveDriveFile(back, mine); }
   return { ok: true, message: "Thanks! Your shop application has been submitted and is pending review." };
 }
 
@@ -680,13 +696,13 @@ function sellerUpdateProfile(b) {
     if (patch.shopName === "" && b.shopName !== undefined) return { ok: false, error: "Shop name can't be empty." };
 
     var oldImg = String(me.shopImageURL || "");
-    if (b.shopImage) {
+    if (b.shopImage) {   // uploaded before taking the lock
       var folder = driveChild(driveImagesFolder("seller"), String(me.id));
       var url = uploadImageTo(b.shopImage, "shop-" + me.id, folder, 600);
       if (url) patch.shopImageURL = url;
     }
-    var res = saveRecord("sellers", patch, validateVendor);
-    if (!res.ok) return res;
+    var res = withLock(function () { return saveRecord("sellers", patch, validateVendor); });
+    if (!res.ok) { if (patch.shopImageURL) deleteDriveFile(patch.shopImageURL); return res; }
     if (patch.shopImageURL && oldImg && oldImg !== patch.shopImageURL) deleteDriveFile(oldImg);
 
     var v = readRows("sellers").filter(function (r) { return String(r.id) === String(me.id); })[0] || me;
@@ -834,33 +850,52 @@ function sellerAddProducts(b) {
     if (!buy.length) return { ok: false, error: "Those products are no longer available." };
 
 
-    var mineRows = readRows("sellerproducts").filter(function (r) { return r.id !== "" && String(r.seller_id) === String(me.id); });
-    var byPid = {}; mineRows.forEach(function (r) { byPid[String(r.product_id)] = r; });
-    // Package limit: how many different products the shop may hold.
-    var pkg = sellerPackage(me), adding = buy.filter(function (pid) { return !byPid[pid]; }).length;
-    if (pkg.limit > 0 && mineRows.length + adding > pkg.limit) {
-      var room = Math.max(0, pkg.limit - mineRows.length);
-      return { ok: false, limit: true, error: "Your " + pkg.name + " package allows up to " + pkg.limit + " products (you have " + mineRows.length + ")." +
-        (room ? " You can add " + room + " more." : "") + " Upgrade your package to add more products." };
-    }
-
-    var sh = sheet("sellerproducts"), now = new Date().toISOString(), added = 0, updated = 0;
-    buy.forEach(function (pid) {
-      var p = cat[pid], qty = want[pid], cur = byPid[pid];
-      if (cur) {
-        var total = Math.max(1, Math.floor(Number(cur.qty) || 0)) + qty;
-        saveRecord("sellerproducts", { id: cur.id, qty: total, name: p.name, price: p.price, profit: p.sellerProfit, status: "active" }, function () { return ""; });
-        updated++;
-      } else {
-        appendNamed("sellerproducts", {
-          id: nextId(sh), seller_id: me.id, product_id: p.id, name: p.name, price: p.price,
-          profit: p.sellerProfit, qty: qty, status: "active", createdAt: now, updatedAt: now
-        });
-        added++;
+    var pkg = sellerPackage(me);
+    // Everything above only READ. The write below holds the lock, so it's one
+    // batched update + one batched append — not a sheet call per product
+    // (that used to keep the lock busy for many seconds on "Add all").
+    return withLock(function () {
+      var sh = sheet("sellerproducts"), data = sh.getDataRange().getValues();
+      var hdr = (data[0] || []).map(function (x) { return String(x == null ? "" : x).trim(); });
+      if (!hdr.some(function (h) { return h; })) { hdr = SHEETS.sellerproducts.headers.slice(); data = [hdr]; }
+      var c = function (n) { return hdr.indexOf(n); }, width = hdr.length;
+      var byPid = {}, mineCount = 0, maxId = 0;
+      for (var i = 1; i < data.length; i++) {
+        var row = data[i], rid = row[c("id")];
+        if (rid === "" || rid == null) continue;
+        maxId = Math.max(maxId, Number(rid) || 0);
+        if (String(row[c("seller_id")]) !== String(me.id)) continue;
+        mineCount++; byPid[String(row[c("product_id")])] = i;
       }
+      // Package limit: how many different products the shop may hold.
+      var adding = buy.filter(function (pid) { return byPid[pid] === undefined; }).length;
+      if (pkg.limit > 0 && mineCount + adding > pkg.limit) {
+        var room = Math.max(0, pkg.limit - mineCount);
+        return { ok: false, limit: true, error: "Your " + pkg.name + " package allows up to " + pkg.limit + " products (you have " + mineCount + ")." +
+          (room ? " You can add " + room + " more." : "") + " Upgrade your package to add more products." };
+      }
+      var now = new Date().toISOString(), added = 0, updated = 0, fresh = [];
+      var set = function (row, name, v) { if (c(name) > -1) row[c(name)] = v; };
+      buy.forEach(function (pid) {
+        var p = cat[pid], qty = want[pid], at = byPid[pid];
+        if (at !== undefined) {   // already in the shop: add the units
+          var row = data[at];
+          set(row, "qty", Math.max(1, Math.floor(Number(row[c("qty")]) || 0)) + qty);
+          set(row, "name", p.name); set(row, "price", p.price); set(row, "profit", p.sellerProfit);
+          set(row, "status", "active"); set(row, "updatedAt", now);
+          updated++;
+        } else {
+          var rec = { id: ++maxId, seller_id: me.id, product_id: p.id, name: p.name, price: p.price,
+                      profit: p.sellerProfit, qty: qty, status: "active", createdAt: now, updatedAt: now };
+          fresh.push(hdr.map(function (h) { return rec[h] === undefined ? "" : rec[h]; }));
+          added++;
+        }
+      });
+      if (updated) sh.getRange(2, 1, data.length - 1, width).setValues(data.slice(1).map(function (r) {
+        r = r.slice(0, width); while (r.length < width) r.push(""); return r; }));
+      if (fresh.length) sh.getRange(sh.getLastRow() + 1, 1, fresh.length, width).setValues(fresh);
+      return { ok: true, added: added, updated: updated, charged: 0 };
     });
-
-    return { ok: true, added: added, updated: updated, charged: 0 };
   } catch (err) {
     return authErr(err);
   }
@@ -1121,9 +1156,13 @@ function sellerDeposit(b) {
     var folder = driveChild(driveChild(driveImagesFolder("seller"), String(me.id)), "transaction");
     voucher = uploadImageTo(b.voucher, type + "-" + me.id, folder, 1200);
     if (!voucher) return { ok: false, error: "Couldn't upload the photo. Please try again." };
-    var now = new Date().toISOString(), sh = sheet("transactions");
-    appendNamed("transactions", { id: nextId(sh), seller_id: me.id, type: type, method: "usdt", amount: round2(amount),
-      currency: CURRENCY_SYMBOL, account: "", voucher: voucher, status: "pending", note: "", createdAt: now, updatedAt: now });
+    var res = withLock(function () {
+      var now = new Date().toISOString(), sh = sheet("transactions");
+      appendNamed("transactions", { id: nextId(sh), seller_id: me.id, type: type, method: "usdt", amount: round2(amount),
+        currency: CURRENCY_SYMBOL, account: "", voucher: voucher, status: "pending", note: "", createdAt: now, updatedAt: now });
+      return { ok: true };
+    });
+    if (!res.ok) { deleteDriveFile(voucher); return res; }
     return { ok: true, message: "Your recharge request has been submitted for review." };
   } catch (err) { return authErr(err); }
 }
@@ -1459,15 +1498,14 @@ function clampRating(v) {
   return Math.min(5, Math.max(0, n));
 }
 
-// Save a seller's certificate (image OR PDF data URL) into Drive under
-// seller/images/<sellerId>/ and return a viewable URL. Returns "" when nothing
+// Save a seller's certificate (image OR PDF data URL) into a Drive folder and
+// return a viewable URL. Returns "" when nothing
 // was provided.
-function saveSellerDoc(dataUrl, sellerId, label) {
+function saveSellerDoc(dataUrl, folder, label) {
   var m = /^data:([^;]+);base64,(.*)$/.exec(String(dataUrl || ""));
   if (!m) return "";
   try {
     var mime = m[1], ext = (mime.split("/")[1] || "bin").split("+")[0];
-    var folder = driveChild(driveImagesFolder("seller"), String(sellerId));
     var blob = Utilities.newBlob(Utilities.base64Decode(m[2]), mime, label + "_" + Date.now() + "." + ext);
     var file = folder.createFile(blob);
     try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
@@ -1899,7 +1937,7 @@ function chatSendMsg(sellerId, sender, adminData, text, images) {
     images.forEach(function (d, i) { var u = uploadImageTo(d, "chat-" + sellerId + "-" + i, folder, 1600); if (u) urls.push(u); });
     if (!urls.length && !text) return { ok: false, error: "Couldn't upload the image. Please try again." };
   }
-  return withLock(function () {
+  var res = withLock(function () {
     ensureColumns("messages", SHEETS.messages.headers);
     var now = new Date().toISOString();
     var rec = { id: nextId(sheet("messages")), seller_id: sellerId, sender: sender,
@@ -1908,6 +1946,8 @@ function chatSendMsg(sellerId, sender, adminData, text, images) {
     appendNamed("messages", rec);
     return { ok: true, message: chatMsgPublic(rec) };
   });
+  if (!res.ok) urls.forEach(deleteDriveFile);
+  return res;
 }
 
 // ---- seller side ----
@@ -2177,14 +2217,14 @@ function adminCall(b) {
       deleteOrder:     function () { return withLock(function () { return adminDeleteOrder(p, me.data); }); },
       listCatalog:     function () { return { categories: readCategories(), vendors: adminSellerList(me.data), products: readProducts(true), banners: readBanners(true),
                                                    staff: adminRole(me.data) === "staff" ? [] : staffDirectory(), packages: loadPackages().list }; },
-      saveBanner:      function () { return withLock(function () { return saveBannerRec(p); }); },
+      saveBanner:      function () { return saveBannerRec(p); },        // uploads first, then a short lock
       deleteBanner:    function () { return withLock(function () { return deleteBannerRec(p.id, p.matchUrl); }); },
       saveProduct:     function () {
                          // Staff may edit existing products but not add new ones.
                          if (!p.id && adminRole(me.data) === "staff") return { ok: false, error: "Only a manager or admin can add new products." };
-                         return withLock(function () { return saveProductRec(p); }); },
+                         return saveProductRec(p); },                     // uploads first, then a short lock
       deleteProduct:   function () { return withLock(function () { return deleteProductRec(p.id); }); },
-      saveCategory:    function () { return withLock(function () { return saveCategoryRec(p); }); },
+      saveCategory:    function () { return saveCategoryRec(p); },      // uploads first, then a short lock
       deleteCategory:  function () { return withLock(function () { return deleteCategoryRec(p.id); }); },
       saveVendor:      function () { return withLock(function () { return adminSaveVendor(p, me.data); }); },
       deleteVendor:    function () { return withLock(function () { return deleteSellerRec(p.id); }); },
@@ -2464,18 +2504,19 @@ function validateCategory(c) {
 // it to Drive  categories/images, store the URL, and delete the PREVIOUS image
 // from Drive so replaced files never pile up.
 function saveCategoryRec(p) {
-  var oldUrl = "";
+  var oldUrl = "", url = "";
   if (p.id && p.imageData) {
     var cur = readRows("categories").filter(function (c) { return String(c.id) === String(p.id); })[0];
     if (cur) oldUrl = String(cur.cat_img_url || "");
   }
-  if (p.imageData) {
-    var url = saveCategoryImage(p.imageData, catNameOf(p) || "category");
+  if (p.imageData) {   // uploaded before taking the lock
+    url = saveCategoryImage(p.imageData, catNameOf(p) || "category");
     if (url) p.cat_img_url = url;
     delete p.imageData;
   }
-  var res = saveRecord("categories", p, validateCategory);
-  if (res.ok && oldUrl && p.cat_img_url && oldUrl !== p.cat_img_url) deleteDriveFile(oldUrl);
+  var res = withLock(function () { return saveRecord("categories", p, validateCategory); });
+  if (!res.ok) { if (url) deleteDriveFile(url); return res; }
+  if (oldUrl && p.cat_img_url && oldUrl !== p.cat_img_url) deleteDriveFile(oldUrl);
   return res;
 }
 
@@ -2529,26 +2570,24 @@ function saveProductRec(p) {
   delete p.imageData;
   var kept = parseImages(p.imageUrl_json).filter(function (u) { return /^(https?:\/\/|images\/)/i.test(u); }).slice(0, 4);
 
-  // Previous images (for cleanup) must be read before we overwrite the cell.
-  var oldImgs = [];
-  if (p.id) { var cur = readRows("products").filter(function (x) { return String(x.id) === String(p.id); })[0]; if (cur) oldImgs = parseImages(cur.imageUrl_json); }
-
-  // Save the row first (assigns an id for new products), with the kept URLs.
-  p.imageUrl_json = JSON.stringify(kept);
-  var res = saveRecord("products", p, validateProduct);
-  if (!res.ok) return res;
-  var id = res.record.id;
-
-  // Upload new images into products/images/<id>/ and build the final list.
-  var uploads = [];
-  newImages.forEach(function (d) { var u = saveProductImage(d, id, "product-" + id); if (u) uploads.push(u); });
+  // 1) Upload new photos FIRST, without holding the lock (Drive uploads are
+  //    slow). A new product has no id yet, so they wait in products/images/_uploads.
+  var room = Math.max(0, 4 - kept.length), staging = newImages.length ? stagingFolder("products") : null, uploads = [];
+  newImages.slice(0, room).forEach(function (d) { var u = uploadImageTo(d, "product", staging, 1200); if (u) uploads.push(u); });
   var all = kept.concat(uploads).slice(0, 4);
 
-  if (JSON.stringify(all) !== p.imageUrl_json) {
-    var sh = sheet("products"), idx = findRowById(sh, id), col = sheetHeaders("products").indexOf("imageUrl_json") + 1;
-    if (idx && col) sh.getRange(idx, col).setValue(JSON.stringify(all));
-    res.record.imageUrl_json = JSON.stringify(all);
-  }
+  // 2) Save the row under a short lock (previous images read for cleanup).
+  var oldImgs = [];
+  var res = withLock(function () {
+    if (p.id) { var cur = readRows("products").filter(function (x) { return String(x.id) === String(p.id); })[0]; if (cur) oldImgs = parseImages(cur.imageUrl_json); }
+    p.imageUrl_json = JSON.stringify(all);
+    return saveRecord("products", p, validateProduct);
+  });
+  if (!res.ok) { uploads.forEach(deleteDriveFile); return res; }
+
+  // 3) File the new photos under products/images/<id>/ (their URLs don't change)
+  //    and delete any of OUR old Drive images that were removed.
+  if (uploads.length) { var folder = driveChild(driveImagesFolder("products"), String(res.record.id)); uploads.forEach(function (u) { moveDriveFile(u, folder); }); }
   oldImgs.forEach(function (u) { if (all.indexOf(u) < 0 && /drive\.google\.com/i.test(u)) deleteDriveFile(u); });
   return res;
 }
@@ -2615,18 +2654,19 @@ function bannerRowIdByUrl(url) {
 function saveBannerRec(p) {
   if ((p.id === "" || p.id == null) && p.matchUrl) p.id = bannerRowIdByUrl(p.matchUrl);
   delete p.matchUrl;
-  var oldUrl = "";
+  var oldUrl = "", url = "";
   if (p.id && p.imageData) {
     var cur = readRows("banners").filter(function (b) { return String(b.id) === String(p.id); })[0];
     if (cur) oldUrl = String(cur.image_url || "");
   }
-  if (p.imageData) {
-    var url = saveBannerImage(p.imageData, "banner");
+  if (p.imageData) {   // uploaded before taking the lock
+    url = saveBannerImage(p.imageData, "banner");
     if (url) p.image_url = url;
     delete p.imageData;
   }
-  var res = saveRecord("banners", p, validateBanner);
-  if (res.ok && oldUrl && p.image_url && oldUrl !== p.image_url) deleteDriveFile(oldUrl);
+  var res = withLock(function () { return saveRecord("banners", p, validateBanner); });
+  if (!res.ok) { if (url) deleteDriveFile(url); return res; }
+  if (oldUrl && p.image_url && oldUrl !== p.image_url) deleteDriveFile(oldUrl);
   return res;
 }
 function deleteBannerRec(id, matchUrl) {
@@ -2812,11 +2852,26 @@ function sha256(s) {
     .map(function (b) { return ("0" + ((b + 256) % 256).toString(16)).slice(-2); }).join("");
 }
 
-function withLock(fn) {
+// Every write takes the one script lock, so two requests never write the
+// same sheet at once. Keep the work inside it SHORT (no Drive uploads, no
+// row-by-row loops) — others wait for it. If the lock can't be had within
+// LOCK_WAIT_MS nothing was written, so the reply is flagged busy and the
+// browser retries it automatically (js/config.js).
+var LOCK_WAIT_MS = 30000;
+function withLock(fn, waitMs) {
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(15000)) return { ok: false, error: "Server is busy, please try again." };
+  if (!lock.tryLock(waitMs || LOCK_WAIT_MS)) return { ok: false, busy: true, error: "Server is busy, please try again." };
   try { return fn(); } finally { lock.releaseLock(); }
 }
+// Move one of our Drive files (by its URL) into a folder. The file id — and so
+// the stored URL — stays the same.
+function moveDriveFile(url, folder) {
+  var id = driveIdFromUrl(url);
+  if (!id || !folder) return;
+  try { DriveApp.getFileById(id).moveTo(folder); } catch (e) {}
+}
+// Uploads that arrive before the record (and its id) exists wait here.
+function stagingFolder(top) { return driveChild(driveImagesFolder(top), "_uploads"); }
 
 function normId(s) { return String(s || "").trim().toLowerCase(); }
 // Canonical sign-in id: an email is lowercased; a mobile becomes digits only.
