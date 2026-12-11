@@ -1304,6 +1304,9 @@ window.ADMIN = (function () {
   // guarantee money. Balances are auto-computed server-side from these.
   // Wallet transactions: 10 per page (kept while approving / editing).
   var txPage = 1, TX_PER_PAGE = 10;
+  // Transaction type filter: [value, label]. "earning" = order delivered, "orderpay" = order payment.
+  var TX_TYPES = [["", "All transactions"], ["deposit", "Deposit"], ["withdraw", "Withdrawal"], ["orderpay", "Order payment"],
+                  ["earning", "Order delivered"], ["guarantee", "Guarantee recharge"], ["package", "Package upgrade"]];
   async function viewWallet() {
     var res = await api("listWallet");
     if (!res.ok) throw new Error(res.error);
@@ -1344,14 +1347,19 @@ window.ADMIN = (function () {
       return '<option value="'+esc(s.id)+'">'+esc(s.shopName || s.name || ("#"+s.id))+'</option>'; }).join("");
 
     $("admView").innerHTML =
-      '<div class="adm-toolbar"><select id="wlSeller" aria-label="Seller">'+options+'</select><span class="adm-count" id="wlCount"></span></div>'+
+      '<div class="adm-toolbar"><select id="wlSeller" aria-label="Seller">'+options+'</select>'+
+        '<select id="wlType" aria-label="Filter transactions">'+TX_TYPES.map(function (t) { return '<option value="'+t[0]+'">'+t[1]+'</option>'; }).join("")+'</select>'+
+        '<span class="adm-count" id="wlCount"></span></div>'+
       '<div id="wlBody"></div>';
 
     function render(sid) {
       var sellers = sid ? allSellers.filter(function (s) { return String(s.id) === String(sid); }) : allSellers;
-      var txs = sid ? allTxs.filter(function (t) { return String(t.sellerId) === String(sid); }) : allTxs;
+      var mine = sid ? allTxs.filter(function (t) { return String(t.sellerId) === String(sid); }) : allTxs;
+      // Type filter (Deposit / Withdrawal / Order payment / Order delivered / …)
+      var kind = $("wlType").value;
+      var txs = kind ? mine.filter(function (t) { return t.type === kind; }) : mine;
       var pending = txs.filter(function (t) { return t.status === "pending"; }).length;
-      $("wlCount").textContent = txs.length+' transaction'+(txs.length === 1 ? '' : 's')+(pending ? ' · '+pending+' pending' : '');
+      $("wlCount").textContent = (kind ? txs.length+' of '+mine.length : txs.length)+' transaction'+((kind ? mine.length : txs.length) === 1 ? '' : 's')+(pending ? ' · '+pending+' pending' : '');
       $("wlBody").innerHTML =
         '<div class="adm-toolbar"><span class="adm-count">Sellers &amp; guarantee money</span></div>'+
         '<section class="adm-card adm-flush"><div class="adm-table-wrap"><table class="adm-table">'+
@@ -1368,7 +1376,9 @@ window.ADMIN = (function () {
       var from = (txPage - 1) * TX_PER_PAGE, pageList = txs.slice(from, from + TX_PER_PAGE);
       $("wlTxBox").innerHTML = '<div class="adm-table-wrap"><table class="adm-table">'+
           '<thead><tr><th>Seller</th><th>Type</th><th>Amount</th><th>Method</th><th>Status</th><th>Voucher</th><th class="r">Actions</th></tr></thead>'+
-          '<tbody>'+(txs.length ? pageList.map(txRow).join("") : '<tr><td colspan="7">'+empty("No transactions", "Deposits and withdrawal requests will appear here.")+'</td></tr>')+'</tbody></table></div>'+
+          '<tbody>'+(txs.length ? pageList.map(txRow).join("") : '<tr><td colspan="7">'+($("wlType").value
+            ? empty("No transactions of this type", "Choose “All transactions” to see everything.")
+            : empty("No transactions", "Deposits and withdrawal requests will appear here."))+'</td></tr>')+'</tbody></table></div>'+
         (txs.length ? pager(txPage, pages, from + 1, from + pageList.length, txs.length) : '');
     }
     // Remember the chosen seller so a page refresh keeps them selected.
@@ -1376,6 +1386,13 @@ window.ADMIN = (function () {
     try { saved = localStorage.getItem(SELKEY) || ""; } catch (e) {}
     if (saved && !allSellers.some(function (s) { return String(s.id) === String(saved); })) saved = "";
     $("wlSeller").value = saved;
+    var TYPEKEY = "mm_wallet_type", savedType = "";
+    try { savedType = localStorage.getItem(TYPEKEY) || ""; } catch (e) {}
+    $("wlType").value = TX_TYPES.some(function (t) { return t[0] === savedType; }) ? savedType : "";
+    $("wlType").addEventListener("change", function () {
+      try { localStorage.setItem(TYPEKEY, this.value); } catch (e) {}
+      txPage = 1; render($("wlSeller").value);
+    });
     render(saved);
     $("wlSeller").addEventListener("change", function () {
       try { localStorage.setItem(SELKEY, this.value); } catch (e) {}
