@@ -2010,6 +2010,62 @@ window.ADMIN = (function () {
       "</button>";
     }).join("");
   }
+  // "Forward to…": pick one or more sellers, then the server copies the messages
+  // into their conversations. Resolves { ok, text } when sent, null if cancelled.
+  function forwardPicker(from, ms) {
+    var list = ((_chatData && _chatData.sellers) || []).filter(function (x) { return String(x.id) !== String(from.id); });
+    var conv = {}; ((_chatData && _chatData.conversations) || []).forEach(function (c) { conv[String(c.seller.id)] = Number(c.lastId) || 0; });
+    list.sort(function (a, b) { return (conv[String(b.id)] || 0) - (conv[String(a.id)] || 0) || String(a.shopName || a.name).localeCompare(String(b.shopName || b.name)); });
+    if (!list.length) { toast("There are no other sellers to forward to."); return Promise.resolve(null); }
+    var n = ms.length, picked = {};
+    return new Promise(function (resolve) {
+      var done = false;
+      modal("Forward " + (n === 1 ? "message" : n + " messages"),
+        '<label class="cti-search fw-search">' + svg("search", 16) + '<input id="fwQ" type="search" placeholder="Search shop, name, email, phone" autocomplete="off"></label>' +
+        '<div class="fw-list" id="fwList">' + list.map(function (x) {
+          return '<label class="fw-item" data-q="' + esc([x.shopName, x.name, x.email, x.phone, "#" + x.id].join(" ").toLowerCase()) + '">' +
+            '<input type="checkbox" value="' + esc(x.id) + '">' + chatAva(x, "fw-ava") +
+            '<span class="fw-mid"><b>' + esc(x.shopName || x.name || "Seller #" + x.id) + "</b><small>" + esc([x.name, x.email || x.phone].filter(Boolean).join(" · ") || "Seller #" + x.id) + "</small></span></label>";
+        }).join("") + '<div class="fw-none" id="fwNone" hidden>No sellers match.</div></div>' +
+        '<p class="fw-sum" id="fwSum">Choose who to send ' + (n === 1 ? "this message" : "these " + n + " messages") + " to.</p>",
+        async function () {
+          var to = Object.keys(picked);
+          if (!to.length) return "Choose at least one seller.";
+          var r = await post({ action: "admin", token: session && session.token, op: "chatForward",
+                               payload: { sellerId: from.id, ids: ms.map(function (m) { return m.id; }), to: to } });
+          if (r && r.auth) { logout(r.error); return ""; }
+          if (!r || !r.ok) return (r && r.error) || "Couldn't forward. Please try again.";
+          done = true;
+          loadChatList().then(function () { if (onChatRoute() && $("ctiList")) renderChatList(); }).catch(function () {});
+          resolve({ ok: true, text: "Forwarded to " + to.length + " seller" + (to.length === 1 ? "" : "s") });
+          return "";
+        }, { saveLabel: "Forward", busyLabel: "Forwarding…" });
+      var wrap = document.querySelector(".adm-modal-back:last-child"), save = $("mSave");
+      wrap.classList.add("fw-modal");
+      var paint = function () {
+        var k = Object.keys(picked).length;
+        save.disabled = !k; save.textContent = k ? "Forward to " + k : "Forward";
+        $("fwSum").textContent = k ? k + " seller" + (k === 1 ? "" : "s") + " selected" : "Choose who to send " + (n === 1 ? "this message" : "these " + n + " messages") + " to.";
+      };
+      paint();
+      $("fwList").addEventListener("change", function (e) {
+        var c = e.target; if (c.type !== "checkbox") return;
+        if (c.checked) picked[c.value] = 1; else delete picked[c.value];
+        c.closest(".fw-item").classList.toggle("on", c.checked);
+        if (Object.keys(picked).length > 20) { c.checked = false; delete picked[c.value]; c.closest(".fw-item").classList.remove("on"); toast("You can forward to up to 20 sellers at a time."); }
+        paint();
+      });
+      $("fwQ").addEventListener("input", function () {
+        var q = this.value.trim().toLowerCase(), any = false;
+        wrap.querySelectorAll(".fw-item").forEach(function (el) { var ok = !q || el.getAttribute("data-q").indexOf(q) > -1; el.hidden = !ok; if (ok) any = true; });
+        $("fwNone").hidden = any;
+      });
+      $("fwQ").focus();
+      new MutationObserver(function (_, obs) {   // closed without forwarding → cancelled
+        if (!document.body.contains(wrap)) { obs.disconnect(); if (!done) resolve(null); }
+      }).observe(document.body, { childList: true });
+    });
+  }
   function chatPick() {
     return '<div class="cti-pick"><div class="ct-empty-ic">' + svg("chat", 34) + "</div><h4>Select a conversation</h4>" +
       "<p>Choose a seller on the left to read and reply. Messages, screenshots and read receipts update live. All times are in IST.</p></div>";
@@ -2047,6 +2103,9 @@ window.ADMIN = (function () {
       // Superadmin only: delete a message / clear the whole conversation.
       getImage: function (m, url) { return call("chatImage", { url: url }); },
       onDelete: role() === "superadmin" ? function (m) { return call("chatDelete", { id: m.id }); } : null,
+      onDeleteMany: role() === "superadmin" ? function (ms) { return call("chatDelete", { ids: ms.map(function (m) { return m.id; }) }); } : null,
+      // Forward to other sellers (staff: only their own sellers — the list is already scoped).
+      onForward: function (ms) { return forwardPicker(s, ms); },
       onClear: role() === "superadmin" ? function () {
         return call("chatClear", {}).then(function (r) { if (r && r.ok) loadChatList().then(renderChatList).catch(function () {}); return r; });
       } : null,

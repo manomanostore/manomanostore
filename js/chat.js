@@ -25,6 +25,8 @@ window.CHAT = (function () {
       delAsk: "Delete this message? It will be removed for the seller too.", clear: "Clear conversation",
       clearAsk: "Delete every message in this conversation? This can't be undone.", cleared: "Conversation cleared", more: "Message options",
       select: "Select messages", nSel: "{n} selected", cancelSel: "Cancel selection", copiedN: "{n} messages copied", you: "You",
+      delN: "Delete {n} messages", delAskN: "Delete these {n} messages? They will be removed for the seller too.", deletedN: "{n} messages deleted",
+      fwd: "Forward", forwarded: "Forwarded",
       chips: ["Withdrawal not received", "Deposit not credited", "Shop verification", "Product question"]
     },
     hi: {
@@ -40,6 +42,8 @@ window.CHAT = (function () {
       delAsk: "यह संदेश हटाएँ? यह सेलर के लिए भी हट जाएगा।", clear: "बातचीत साफ़ करें",
       clearAsk: "इस बातचीत के सभी संदेश हटाएँ? इसे वापस नहीं लाया जा सकता।", cleared: "बातचीत साफ़ कर दी गई", more: "संदेश विकल्प",
       select: "संदेश चुनें", nSel: "{n} चुने गए", cancelSel: "चयन रद्द करें", copiedN: "{n} संदेश कॉपी हुए", you: "आप",
+      delN: "{n} संदेश हटाएँ", delAskN: "ये {n} संदेश हटाएँ? ये सेलर के लिए भी हट जाएँगे।", deletedN: "{n} संदेश हटा दिए गए",
+      fwd: "फ़ॉरवर्ड करें", forwarded: "फ़ॉरवर्ड किया गया",
       chips: ["निकासी नहीं मिली", "जमा राशि नहीं जुड़ी", "शॉप वेरिफ़िकेशन", "प्रोडक्ट से जुड़ा सवाल"]
     }
   };
@@ -86,7 +90,8 @@ window.CHAT = (function () {
     alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/>',
     copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
     trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
-    check: '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.7 2.7L16 9.8"/>'
+    check: '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.7 2.7L16 9.8"/>',
+    fwd: '<path d="M14 5l7 7-7 7"/><path d="M21 12H10a6 6 0 0 0-6 6v1"/>'
   };
   function svg(name, size, extra) {
     return '<svg width="' + (size || 20) + '" height="' + (size || 20) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"' + (extra || "") + ">" + ICON[name] + "</svg>";
@@ -299,6 +304,7 @@ window.CHAT = (function () {
             '<div class="ct-bubble">' +
               '<button type="button" class="ct-act" data-act aria-label="' + esc(L.more) + '" title="' + esc(L.more) + '">' + svg("down", 14) + "</button>" +
               (agent && !sameAsPrev ? '<div class="ct-agent">' + esc(agent) + "</div>" : "") +
+              (m.forwarded ? '<div class="ct-fwd">' + svg("fwd", 13) + esc(L.forwarded) + "</div>" : "") +
               imagesHtml(imgs) +
               (m.text ? '<div class="ct-text">' + richText(m.text) + "</div>" : "") +
               '<div class="ct-meta"><time title="' + esc(fullIST(at)) + '">' + esc(timeIST(at)) + '</time><span class="ct-tkslot"></span></div>' +
@@ -551,6 +557,7 @@ window.CHAT = (function () {
       var acts = [];
       if (m.text) acts.push(["copy", svg("copy", 16), L.copy]);
       imgs.forEach(function (u, i) { acts.push(["img" + i, svg("img", 16), imgs.length > 1 ? L.copyImgN.replace("{n}", i + 1) : L.copyImg]); });
+      if (opts.onForward && !m._pending && m.id != null) acts.push(["fwd", svg("fwd", 16), L.fwd]);
       if (canDel) acts.push(["del", svg("trash", 16), L.del]);
       acts.push(["select", svg("check", 16), L.select]);
       menu = document.createElement("div"); menu.className = "ct-menu"; menu.setAttribute("role", "menu");
@@ -568,6 +575,7 @@ window.CHAT = (function () {
         if (what === "select") startSelect(row);
         else if (what === "copy") copyText(m.text);
         else if (/^img\d+$/.test(what)) copyImage(m, imgs[Number(what.slice(3))]);
+        else if (what === "fwd") forward([m]);
         else if (what === "del") {
           var yes = opts.confirm ? await opts.confirm({ title: L.del, message: L.delAsk, confirmLabel: L.del }) : window.confirm(L.delAsk);
           if (!yes) return;
@@ -582,8 +590,8 @@ window.CHAT = (function () {
        or remove them. Desktop: "Select messages" in the message menu, then click.
        A bar over the header copies them all at once (one message = its text;
        several = "[time, date] Name: text" lines, like WhatsApp), copies a
-       photo, or deletes them (when this panel may delete). */
-    var sel = {}, selecting = false, selBar = null, skipClick = 0;
+       photo, forwards them or deletes them (when this panel may). */
+    var sel = {}, selecting = false, selBar = null, skipClick = 0, fwdOpen = false;
     function rowKey(row) { return row && row.getAttribute("data-k"); }
     function selMsgs() { return all().filter(function (m) { return sel[m._pending ? "t" + m._tmp : "m" + m.id]; }); }
     function selRow(m) { return els.list.querySelector('[data-k="' + (m._pending ? "t" + m._tmp : "m" + m.id) + '"]'); }
@@ -613,14 +621,14 @@ window.CHAT = (function () {
         selBar = document.createElement("div"); selBar.className = "ct-selbar";
         selBar.innerHTML = '<button type="button" data-sel="x">' + svg("close", 22) + '</button><b class="ct-seln"></b>' +
           '<button type="button" data-sel="copy">' + svg("copy", 21) + '</button>' +
-          '<button type="button" data-sel="img">' + svg("img", 21) + '</button>';
-        // No bulk delete: messages are deleted one at a time from their own menu
-        // (super admin only — opts.onDelete is only given to them).
+          '<button type="button" data-sel="img">' + svg("img", 21) + '</button>' +
+          '<button type="button" data-sel="fwd">' + svg("fwd", 21) + '</button>' +
+          '<button type="button" data-sel="del">' + svg("trash", 21) + '</button>';
         els.head.appendChild(selBar);
         selBar.addEventListener("click", function (e) {
           var b = e.target.closest("[data-sel]"); if (!b) return;
           var w = b.getAttribute("data-sel");
-          if (w === "x") endSelect(); else if (w === "copy") copySelected(); else if (w === "img") copySelectedImage();
+          if (w === "x") endSelect(); else if (w === "copy") copySelected(); else if (w === "img") copySelectedImage(); else if (w === "fwd") forward(selMsgs()); else if (w === "del") deleteSelected();
         });
       }
       selBar.hidden = false;
@@ -629,6 +637,9 @@ window.CHAT = (function () {
       t("x", L.cancelSel, true);
       t("copy", L.copy, ms.some(function (m) { return m.text; }));
       t("img", L.copyImg, n === 1 && imgsOf(ms[0]).length > 0);
+      var sent = ms.every(function (m) { return !m._pending && m.id != null; });
+      t("fwd", L.fwd, !!opts.onForward && sent);
+      t("del", n > 1 ? L.delN.replace("{n}", n) : L.del, !!opts.onDelete && sent);
     }
     function dmy(d) { var k = dayKey(d).split("-"); return k[2] + "/" + k[1] + "/" + k[0]; }
     function nameOf(m) {
@@ -651,6 +662,31 @@ window.CHAT = (function () {
       endSelect();
       if (imgs.length === 1) copyImage(m, imgs[0]);
       else if (row) openMenu(row);   // several photos → pick which one
+    }
+    // Delete the selected messages (super admin): one request for all of them.
+    async function deleteSelected() {
+      var ms = selMsgs().filter(function (m) { return !m._pending && m.id != null; });
+      if (!ms.length || !opts.onDelete) return;
+      var n = ms.length, ask = n > 1 ? L.delAskN.replace("{n}", n) : L.delAsk, title = n > 1 ? L.delN.replace("{n}", n) : L.del;
+      var yes = opts.confirm ? await opts.confirm({ title: title, message: ask, confirmLabel: title }) : window.confirm(ask);
+      if (!yes) return;
+      endSelect();
+      var r;
+      try { r = n > 1 && opts.onDeleteMany ? await opts.onDeleteMany(ms) : await opts.onDelete(ms[0]); } catch (x) { r = { ok: false, error: x.message }; }
+      if (r && r.ok) { ms.forEach(function (m) { removeLocal(m.id); }); flash(n > 1 ? L.deletedN.replace("{n}", n) : L.deleted); }
+      else flash((r && r.error) || L.offline);
+    }
+    // Forward messages to other conversations: the panel picks who (opts.onForward
+    // resolves { ok, text } once sent, or null when cancelled).
+    async function forward(ms) {
+      ms = (ms || []).filter(function (m) { return !m._pending && m.id != null; });
+      if (!ms.length || !opts.onForward) return;
+      var r; fwdOpen = true;
+      try { r = await opts.onForward(ms); } catch (x) { r = { ok: false, error: x.message }; }
+      setTimeout(function () { fwdOpen = false; }, 0);   // after this Esc's own keydown
+      if (!r) return;   // cancelled — keep the selection
+      if (selecting) endSelect();
+      flash(r.ok ? (r.text || L.fwd) : (r.error || L.offline));
     }
     // While selecting, a tap/click on a message toggles it (no links, photos or menus).
     els.list.addEventListener("click", function (e) {
@@ -697,7 +733,7 @@ window.CHAT = (function () {
       if (selecting) toggleSel(row); else openMenu(row);
     });
     els.scroll.addEventListener("scroll", closeMenu, { passive: true });
-    document.addEventListener("keydown", function (e) { if (e.key === "Escape") { closeMenu(); if (selecting) endSelect(); } });
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !fwdOpen) { closeMenu(); if (selecting) endSelect(); } });   // Esc in the forward picker only closes it
     if (els.clear) els.clear.addEventListener("click", async function () {
       var yes = opts.confirm ? await opts.confirm({ title: L.clear, message: L.clearAsk, confirmLabel: L.clear }) : window.confirm(L.clearAsk);
       if (!yes) return;

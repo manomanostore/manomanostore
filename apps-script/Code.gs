@@ -117,7 +117,7 @@ var SHEETS = {
   wallet:       { name: "Wallet",       headers: ["id","seller_id","guarantee","total_visitor","updatedAt"] },
   packages:     { name: "Packages",     headers: ["id","key","name","product_limit","limit_label","profit","price","days","sort","updatedAt"] },
   transactions: { name: "Transactions", headers: ["id","seller_id","type","method","amount","currency","account","voucher","status","note","createdAt","updatedAt"] },
-  messages:     { name: "Messages",     headers: ["id","seller_id","sender","admin_id","admin_name","text","images_json","status","createdAt","deliveredAt","seenAt"] },
+  messages:     { name: "Messages",     headers: ["id","seller_id","sender","admin_id","admin_name","text","images_json","status","createdAt","deliveredAt","seenAt","forwarded"] },
   bank_accounts: { name: "bank_accounts", headers: ["id","seller_id","cash_on","bank_on","bank_name","bank_acc_name","bank_acc_no","ifsc","usdt_on","usdt_link","usdt_address","createdAt","updatedAt"],
                    textCols: ["bank_acc_no","ifsc"] },
   // One row per device that opened the shop, seller panel or admin panel.
@@ -139,7 +139,7 @@ var PERMS = {
   saveBanner: ["superadmin", "manager"], deleteBanner: ["superadmin", "manager"],
   listWallet: ADMIN_ROLES, walletFeed: ADMIN_ROLES, addTx: ADMIN_ROLES, updateTx: ["superadmin", "manager"], setGuarantee: ADMIN_ROLES, sellerBank: ADMIN_ROLES, sellerBalance: ADMIN_ROLES, saveSellerBank: ADMIN_ROLES, listPackages: ADMIN_ROLES, savePackage: ["superadmin", "manager"],
   listAdmins: ["superadmin"], saveAdmin: ["superadmin"], deleteAdmin: ["superadmin"],
-  chatList: ADMIN_ROLES, chatThread: ADMIN_ROLES, chatSend: ADMIN_ROLES, chatDelete: ["superadmin"], chatClear: ["superadmin"], chatImage: ADMIN_ROLES,
+  chatList: ADMIN_ROLES, chatThread: ADMIN_ROLES, chatSend: ADMIN_ROLES, chatDelete: ["superadmin"], chatClear: ["superadmin"], chatForward: ADMIN_ROLES, chatImage: ADMIN_ROLES,
   sellerShop: ADMIN_ROLES, placeOrder: ADMIN_ROLES, editOrder: ADMIN_ROLES, deleteOrder: ADMIN_ROLES,
   listVisitors: ["superadmin", "manager"], visitorBadge: ["superadmin", "manager"], blockVisitor: ["superadmin", "manager"], clearVisitors: ["superadmin"]
 };
@@ -1924,7 +1924,7 @@ function chatMsgPublic(r) {
   return { id: Number(r.id) || r.id, sender: String(r.sender || ""), text: String(r.text || ""),
            images: parseImages(r.images_json), status: String(r.status || "sent"),
            adminId: r.admin_id === "" ? "" : (Number(r.admin_id) || r.admin_id), adminName: String(r.admin_name || ""),
-           createdAt: r.createdAt, seenAt: r.seenAt || "" };
+           createdAt: r.createdAt, seenAt: r.seenAt || "", forwarded: truthy(r.forwarded) };
 }
 
 // Move messages FROM `sender` up to `status` (never backwards). `sellers` is a
@@ -2099,20 +2099,69 @@ function sellerChatImage(b) {
   try { var me = requireSeller(b.token); return chatImageData(me.id, b.url); } catch (err) { return authErr(err); }
 }
 
-// Superadmin: delete one message (and its uploaded images) from a conversation.
+// Superadmin: delete messages from a conversation — one (p.id) or the selected
+// ones (p.ids, up to 200) — and their uploaded images. A photo is kept in Drive
+// while a forwarded copy of it is still in another message.
 function adminChatDelete(p, meData) {
   var sid = p.sellerId, deny = adminChatAllowed(sid, meData);
   if (deny) return deny;
+  var want = {}, n = 0;
+  (Array.isArray(p.ids) ? p.ids : [p.id]).slice(0, 200).forEach(function (x) { if (x !== "" && x != null) { want[String(x)] = 1; n++; } });
+  if (!n) return { ok: false, error: "Choose a message to delete." };
   var sh = sheet("messages"), vals = sh.getDataRange().getValues(), h = vals[0].map(function (x) { return String(x == null ? "" : x).trim(); });
-  var cId = h.indexOf("id"), cSel = h.indexOf("seller_id"), cImg = h.indexOf("images_json");
+  var cId = h.indexOf("id"), cSel = h.indexOf("seller_id"), cImg = h.indexOf("images_json"), rows = [], imgs = [];
   for (var i = vals.length - 1; i >= 1; i--) {
-    if (String(vals[i][cId]) === String(p.id) && String(vals[i][cSel]) === String(sid)) {
-      if (cImg > -1) parseImages(vals[i][cImg]).forEach(function (u) { if (/drive\.google\.com/i.test(u)) deleteDriveFile(u); });
-      sh.deleteRow(i + 1);
-      return { deleted: Number(p.id) || p.id };
-    }
+    if (!want[String(vals[i][cId])] || String(vals[i][cSel]) !== String(sid)) continue;
+    rows.push(i + 1);
+    if (cImg > -1) imgs = imgs.concat(parseImages(vals[i][cImg]));
   }
-  return { ok: false, error: "Message not found — it may already be deleted." };
+  if (!rows.length) return { ok: false, error: "Message not found — it may already be deleted." };
+  var gone = {}; rows.forEach(function (r) { gone[r] = 1; });
+  rows.forEach(function (r) { sh.deleteRow(r); });   // bottom-up, so row numbers stay valid
+  dropRowsCache();
+  deleteChatImages(imgs, vals, gone, cImg);
+  var ids = rows.map(function (r) { var v = vals[r - 1][cId]; return Number(v) || v; });
+  return { deleted: ids.length === 1 && !Array.isArray(p.ids) ? ids[0] : ids, count: ids.length };
+}
+// Delete chat photos from Drive unless another (not deleted) message still uses
+// them — e.g. a forwarded copy. `gone` = sheet row numbers being deleted.
+function deleteChatImages(urls, vals, gone, cImg) {
+  if (!urls.length) return;
+  var used = {};
+  if (cImg > -1) for (var i = 1; i < vals.length; i++) if (!gone[i + 1]) parseImages(vals[i][cImg]).forEach(function (u) { used[driveIdFromUrl(u)] = 1; });
+  urls.forEach(function (u) { if (/drive\.google\.com/i.test(u) && !used[driveIdFromUrl(u)]) deleteDriveFile(u); });
+}
+
+// Forward messages from one seller's conversation (p.sellerId, p.ids) to other
+// sellers' conversations (p.to). Each copy is a new support message from this
+// admin, marked "Forwarded", that reuses the same photos (no re-upload). Staff
+// may only forward between their own sellers.
+function adminChatForward(p, meData) {
+  var sid = p.sellerId, deny = adminChatAllowed(sid, meData);
+  if (deny) return deny;
+  var ids = {}, to = [];
+  (Array.isArray(p.ids) ? p.ids : []).slice(0, 50).forEach(function (x) { ids[String(x)] = 1; });
+  (Array.isArray(p.to) ? p.to : []).forEach(function (x) { if (to.indexOf(String(x)) < 0) to.push(String(x)); });
+  if (!Object.keys(ids).length) return { ok: false, error: "Choose the messages to forward." };
+  if (!to.length) return { ok: false, error: "Choose who to forward to." };
+  if (to.length > 20) return { ok: false, error: "Forward to at most 20 sellers at a time." };
+  for (var t = 0; t < to.length; t++) { var d = adminChatAllowed(to[t], meData); if (d) return d; }
+  var src = readRows("messages").filter(function (r) { return r.id !== "" && String(r.seller_id) === String(sid) && ids[String(r.id)]; })
+    .sort(function (a, b) { return (Number(a.id) || 0) - (Number(b.id) || 0); });
+  if (!src.length) return { ok: false, error: "Those messages no longer exist." };
+  ensureColumns("messages", SHEETS.messages.headers);
+  var sh = sheet("messages"), hdr = sheetHeaders("messages"), id = nextId(sh) - 1, now = new Date().toISOString(), rows = [];
+  var who = String(meData[A.name] || meData[A.user] || "");
+  to.forEach(function (target) {
+    src.forEach(function (m) {
+      var rec = { id: ++id, seller_id: Number(target) || target, sender: "support", admin_id: meData[A.id], admin_name: who,
+        text: String(m.text || ""), images_json: String(m.images_json || ""), status: "sent", createdAt: now, deliveredAt: "", seenAt: "", forwarded: "1" };
+      rows.push(hdr.map(function (h) { return rec[h] === undefined ? "" : rec[h]; }));
+    });
+  });
+  sh.getRange(sh.getLastRow() + 1, 1, rows.length, hdr.length).setValues(rows);
+  dropRowsCache();
+  return { forwarded: src.length, to: to.length };
 }
 
 // Superadmin: delete every message in one seller's conversation (and their images).
@@ -2120,18 +2169,20 @@ function adminChatClear(p, meData) {
   var sid = p.sellerId, deny = adminChatAllowed(sid, meData);
   if (deny) return deny;
   var sh = sheet("messages"), vals = sh.getDataRange().getValues(), h = vals[0].map(function (x) { return String(x == null ? "" : x).trim(); });
-  var cSel = h.indexOf("seller_id"), cImg = h.indexOf("images_json"), n = 0;
+  var cSel = h.indexOf("seller_id"), cImg = h.indexOf("images_json"), n = 0, imgs = [], gone = {};
   // Delete bottom-up in runs of consecutive rows (fast, and row numbers stay valid).
   var i = vals.length - 1;
   while (i >= 1) {
     if (String(vals[i][cSel]) !== String(sid)) { i--; continue; }
     var end = i;
     while (i >= 1 && String(vals[i][cSel]) === String(sid)) {
-      if (cImg > -1) parseImages(vals[i][cImg]).forEach(function (u) { if (/drive\.google\.com/i.test(u)) deleteDriveFile(u); });
-      i--;
+      if (cImg > -1) imgs = imgs.concat(parseImages(vals[i][cImg]));
+      gone[i + 1] = 1; i--;
     }
     sh.deleteRows(i + 2, end - i); n += end - i;
   }
+  dropRowsCache();
+  deleteChatImages(imgs, vals, gone, cImg);   // photos forwarded to other sellers stay
   return { cleared: n };
 }
 
@@ -2315,6 +2366,7 @@ function adminCall(b) {
       chatSend:        function () { return adminChatSend(p, me.data); },
       chatImage:       function () { return adminChatImage(p, me.data); },
       chatDelete:      function () { return withLock(function () { return adminChatDelete(p, me.data); }); },
+      chatForward:     function () { return withLock(function () { return adminChatForward(p, me.data); }); },
       chatClear:       function () { return withLock(function () { return adminChatClear(p, me.data); }); },
       listVisitors:    function () { return listVisitors(); },
       visitorBadge:    function () { return visitorBadge(); },

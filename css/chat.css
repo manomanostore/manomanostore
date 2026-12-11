@@ -365,3 +365,6 @@ html.ct-lock,html.ct-lock body{overflow:hidden !important;overscroll-behavior:no
 .ct-selecting .ct-act{display:none}
 /* Phones: no browser text selection / search popup on a long-press — it selects the message instead */
 @media (hover:none){ .ct-msg .ct-bubble{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none} }
+/* "Forwarded" label on a forwarded message (WhatsApp style) */
+.ct-fwd{display:flex;align-items:center;gap:4px;font-size:12px;font-style:italic;opacity:.75;margin:0 0 2px}
+.ct-fwd svg{flex:none}
