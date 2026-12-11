@@ -37,7 +37,8 @@
     }
     // A backend is configured: never show the sample catalog — wait for the Sheet.
     if (C.API_URL) {
-      var live = await fetchSheet();
+      if (window.MMLOAD) MMLOAD.pageStart();
+      var live; try { live = await fetchSheet(); } finally { if (window.MMLOAD) MMLOAD.pageDone(); }
       if (live) return normalize(live);
       throw new Error("Couldn't load the catalog. Check your connection and try again.");
     }

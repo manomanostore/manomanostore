@@ -16,11 +16,27 @@ window.SHOP = (function () {
     document.title = "Shop not found — " + CONFIG.BRAND_NAME;
   }
 
+  // A shop's public page is saved on this device: a repeat visit shows it at
+  // once and refreshes it from the server in the background.
   async function init() {
     var id = new URLSearchParams(location.search).get("id");
     if (!id) return fail("This link doesn't point to a shop.");
+    var KEY = "mm_shoppage_" + id, saved = null;
+    try { saved = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) {}
+    if (saved && saved.ok) await paint(saved);
+    else if (window.MMLOAD) MMLOAD.pageStart();
     var res = await SHOPS.get(id);
-    if (!res || !res.ok) return fail((res && res.error) || "This shop isn't available.");
+    if (!(saved && saved.ok) && window.MMLOAD) MMLOAD.pageDone();
+    if (res && res.ok) {
+      try { localStorage.setItem(KEY, JSON.stringify(res)); } catch (e) {}
+      if (!(saved && saved.ok) || JSON.stringify(res) !== JSON.stringify(saved)) await paint(res);
+    } else if (res && res.error && !/reach/i.test(res.error)) { try { localStorage.removeItem(KEY); } catch (e) {} fail(res.error); }
+    else if (!(saved && saved.ok)) fail((res && res.error) || "This shop isn't available.");
+    var find = document.getElementById("shopFind");
+    find.addEventListener("input", function (e) { draw(e.target.value); });
+  }
+
+  async function paint(res) {
     var shop = res.shop, joined = new Date(shop.since);
     document.title = shop.shopName + " — " + CONFIG.BRAND_NAME;
     document.getElementById("crumb").textContent = shop.shopName;
@@ -39,8 +55,7 @@ window.SHOP = (function () {
     try { (await DATA.all()).forEach(function (p) { cat[String(p.id)] = p; }); } catch (e) {}
     products = (res.products || []).map(function (p) { return cat[String(p.id)] || p; });
     document.getElementById("shopHead").hidden = !products.length;
-    draw("");
-    document.getElementById("shopFind").addEventListener("input", function (e) { draw(e.target.value); });
+    draw(document.getElementById("shopFind").value);
   }
 
   function draw(q) {

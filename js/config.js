@@ -68,7 +68,13 @@ window.CONFIG = {
       "transition:width .25s ease,opacity .3s ease}#mmLoad.on{opacity:1}" +
       "#mmLoad::after{content:'';position:absolute;right:0;top:0;height:100%;width:80px;background:linear-gradient(90deg,transparent,rgba(255,255,255,.8));animation:mmLoadGlow 1s linear infinite}" +
       "@keyframes mmLoadGlow{0%{opacity:.2}50%{opacity:1}100%{opacity:.2}}" +
-      "@media (prefers-reduced-motion:reduce){#mmLoad,#mmLoad::after{transition:none;animation:none}}";
+      "#mmPageLoad{position:fixed;left:50%;top:50%;z-index:2147482999;pointer-events:none;opacity:0;transform:translate(-50%,-50%) scale(.92);" +
+      "transition:opacity .2s ease,transform .2s ease;display:flex;flex-direction:column;align-items:center;gap:12px;padding:22px 30px;min-width:150px;" +
+      "background:rgba(255,255,255,.97);border:1px solid #e7ebf2;border-radius:18px;box-shadow:0 14px 40px rgba(22,35,63,.18);font:600 14px system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#16233f}" +
+      "#mmPageLoad.on{opacity:1;transform:translate(-50%,-50%) scale(1)}" +
+      "#mmPageLoad i{width:42px;height:42px;border-radius:50%;border:4px solid #e7ebf2;border-top-color:#43cdb4;border-right-color:#16233f;animation:mmSpin .75s linear infinite}" +
+      "@keyframes mmSpin{to{transform:rotate(360deg)}}" +
+      "@media (prefers-reduced-motion:reduce){#mmLoad,#mmLoad::after{transition:none;animation:none}#mmPageLoad i{animation-duration:2s}}";
     document.head.appendChild(st);
     bar = document.createElement("div"); bar.id = "mmLoad"; bar.setAttribute("aria-hidden", "true");
     document.body.appendChild(bar);
@@ -95,7 +101,33 @@ window.CONFIG = {
     clearInterval(trickle); set(100);
     hideT = setTimeout(function () { bar.classList.remove("on"); setTimeout(function () { if (!active) set(0); }, 300); }, 220);
   }
-  window.MMLOAD = { start: start, done: done };
+  // Centered "Loading…" card for a page / view that has nothing to show yet.
+  var card = null, pageN = 0, pageT = 0;
+  function cardEl() {
+    if (card) return card;
+    if (!el()) return null;   // also adds the styles
+    card = document.createElement("div"); card.id = "mmPageLoad"; card.setAttribute("role", "status");
+    document.body.appendChild(card);
+    return card;
+  }
+  function pageStart(delay) {
+    pageN++;
+    if (pageN > 1 || pageT) return;
+    pageT = setTimeout(function () {
+      pageT = 0; if (!pageN) return;
+      var c = cardEl(); if (!c) return;
+      var hi = (document.documentElement.lang || "").indexOf("hi") === 0 || (function () { try { return localStorage.getItem("mm_lang") === "hi"; } catch (e) { return false; } })();
+      c.innerHTML = "<i></i><span>" + (hi ? "लोड हो रहा है…" : "Loading…") + "</span>";
+      c.classList.add("on");
+    }, delay == null ? 350 : delay);
+  }
+  function pageDone() {
+    pageN = Math.max(0, pageN - 1);
+    if (pageN) return;
+    clearTimeout(pageT); pageT = 0;
+    if (card) card.classList.remove("on");
+  }
+  window.MMLOAD = { start: start, done: done, pageStart: pageStart, pageDone: pageDone };
 
   // Requests the person is waiting for: started while the page opens or soon after they did something.
   ["pointerdown", "keydown", "submit"].forEach(function (t) { document.addEventListener(t, function () { lastAct = Date.now(); }, true); });
@@ -127,9 +159,24 @@ window.CONFIG = {
       if (to.origin !== location.origin) return;
       if (to.pathname === location.pathname && to.search === location.search) return;   // same page (hash link)
     } catch (x) { return; }
-    start(0);
-    setTimeout(function () { done(); }, 8000);   // never stuck if the page didn't change
+    start(0); pageStart();
+    setTimeout(function () { done(); pageDone(); }, 8000);   // never stuck if the page didn't change
   });
   // Coming back with the Back button (page restored from cache): no bar.
-  window.addEventListener("pageshow", function (e) { if (e.persisted && bar) { active = 0; clearInterval(trickle); bar.classList.remove("on"); set(0); } });
+  window.addEventListener("pageshow", function (e) {
+    if (!e.persisted) return;
+    if (bar) { active = 0; clearInterval(trickle); bar.classList.remove("on"); set(0); }
+    pageN = 1; pageDone();
+  });
+})();
+
+/* Saved seller-dashboard data (mm_sdc_*) belongs to whoever is signed in: when
+   no seller is signed in on this device any more (logged out, session ended),
+   delete it so the next person can't see it. */
+(function () {
+  try {
+    var s = JSON.parse(localStorage.getItem("mm_seller") || "null");
+    if (s && s.token && s.expires && new Date(s.expires) > new Date()) return;
+    for (var i = localStorage.length - 1; i >= 0; i--) { var k = localStorage.key(i); if (k && k.indexOf("mm_sdc_") === 0) localStorage.removeItem(k); }
+  } catch (e) {}
 })();

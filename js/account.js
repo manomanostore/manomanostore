@@ -80,11 +80,13 @@ window.ACCOUNT = (function () {
 
     var fresh = null;
     if (CONFIG.API_URL) {
+      if (!cached && window.MMLOAD) MMLOAD.pageStart();
       try {
         var r = await fetch(CONFIG.API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
           body: JSON.stringify({ action: "getOrders", userId: user.id }) });
         var j = await r.json(); if (j.ok) fresh = j.orders || [];
       } catch (e) {}
+      if (!cached && window.MMLOAD) MMLOAD.pageDone();
     }
     if (fresh) {
       try { localStorage.setItem(key, JSON.stringify(fresh)); } catch (e) {}

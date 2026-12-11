@@ -595,6 +595,16 @@
     } catch (x) { btns.forEach(function (b) { if (b) b.disabled = false; }); toast("Can't reach the server right now."); }
   }
 
+  // Last data this seller saw (wallet, orders, products), kept in localStorage
+  // so a view opens INSTANTLY and is refreshed in the background. Per seller;
+  // config.js deletes it all when nobody is signed in on this device.
+  function cacheKey(name) { return "mm_sdc_" + (session && session.id) + "_" + name; }
+  function cacheGet(name) { try { return JSON.parse(localStorage.getItem(cacheKey(name)) || "null"); } catch (e) { return null; } }
+  function cacheSet(name, v) { try { localStorage.setItem(cacheKey(name), JSON.stringify(v)); } catch (e) {} }
+  // Centered "Loading…" card (config.js) while a view has nothing to show yet.
+  function busyOn() { if (window.MMLOAD && MMLOAD.pageStart) MMLOAD.pageStart(); }
+  function busyOff() { if (window.MMLOAD && MMLOAD.pageDone) MMLOAD.pageDone(); }
+
   // Shimmer placeholders while data loads (product cards / table rows).
   function skelCards(n) {
     var s = "";
@@ -631,10 +641,11 @@
     } else {
       $("stEmpty").hidden = true; $("stPager").innerHTML = ""; fillCatSelect();
       $("stGrid").innerHTML = skelCards(8); $("stCount").textContent = T("sd.loading");
+      busyOn();
     }
     fetchWallet(false).then(renderSelPanel);
     try {
-      var r = await fetch(CONFIG.API_URL + "?action=getProducts");
+      var r = await fetch(CONFIG.API_URL + "?action=getProducts").finally(function () { if (!saved) busyOff(); });
       var j = await r.json();
       if (!j.ok) throw new Error(j.error || "load");
       try { localStorage.setItem(CATALOG_KEY, JSON.stringify({ at: Date.now(), categories: j.categories || [], products: j.products || [], banners: j.banners || [] })); } catch (x) {}
@@ -660,16 +671,31 @@
   }
 
   /* ------------------------------ My Products ---------------------------- */
-  var mine = { loaded: false, products: [] };
+  var mine = { loaded: false, cached: false, busy: null, products: [] };
 
+  // The seller's own products — ONE request shared by the Storehouse ("✓ in my
+  // shop" marks) and the Products view; the result is cached for next time.
+  function fetchMine() {
+    if (mine.busy) return mine.busy;
+    if (!session.token) return Promise.resolve(null);
+    mine.busy = fetch(CONFIG.API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({ action: "sellerProducts", token: session.token }) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        mine.busy = null;
+        if (j && j.ok) {
+          // Newest first (highest id), like the other tables.
+          mine.products = (j.products || []).slice().sort(function (a, b) { return (Number(b.id) || 0) - (Number(a.id) || 0); });
+          mine.loaded = true;
+          myIds = {}; mine.products.forEach(function (p) { myIds[p.productId] = true; });
+          cacheSet("products", mine.products);
+        } else if (j && j.auth) reloginSoon(j);
+        return j;
+      }, function (e) { mine.busy = null; throw e; });
+    return mine.busy;
+  }
   async function loadMyIds() {
-    if (!session.token) return;
-    try {
-      var r = await fetch(CONFIG.API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({ action: "sellerProducts", token: session.token }) });
-      var j = await r.json();
-      if (j.ok) { myIds = {}; (j.products || []).forEach(function (p) { myIds[p.productId] = true; }); if (store.loaded) renderStore(); }
-    } catch (e) {}
+    try { var j = await fetchMine(); if (j && j.ok && store.loaded) renderStore(); } catch (e) {}
   }
 
   // Units ordered per shop product, from the seller's orders: delivered vs still
@@ -770,20 +796,20 @@
   }
 
   async function ensureMyProducts() {
+    var visible = function () { return !$("viewProducts").hidden; };
     // delivered / pending quantities come from the seller's orders
-    fetchOrders().then(function () { if (mine.loaded && !$("viewProducts").hidden) renderMy(); });
+    fetchOrders().then(function () { if ((mine.loaded || mine.cached) && visible()) renderMy(); });
     if (mine.loaded) { renderMy(); return; }
-    mine.loaded = true;
-    $("mpGrid").innerHTML = skelRows(6); $("mpPager").innerHTML = ""; $("mpEmpty").hidden = true; $("mpCount").textContent = T("sd.loading");
+    var shown = !!mine.cached;
+    if (shown) renderMy();   // last saved list at once; refreshed below
+    else { $("mpGrid").innerHTML = skelRows(6); $("mpPager").innerHTML = ""; $("mpEmpty").hidden = true; $("mpCount").textContent = T("sd.loading"); busyOn(); }
     try {
-      var r = await fetch(CONFIG.API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({ action: "sellerProducts", token: session.token }) });
-      var j = await r.json();
-      // Newest first (highest id), like the other tables.
-      mine.products = ((j.ok && j.products) || []).slice().sort(function (a, b) { return (Number(b.id) || 0) - (Number(a.id) || 0); });
-      myIds = {}; mine.products.forEach(function (p) { myIds[p.productId] = true; });
-      renderMy();
-    } catch (e) { mine.loaded = false; $("mpGrid").innerHTML = ""; var empty = $("mpEmpty"); empty.hidden = false; empty.textContent = "Can't load products."; $("mpCount").textContent = ""; }
+      var j = await fetchMine();
+      if (!(j && j.ok)) throw new Error((j && j.error) || "load");
+      if (visible()) renderMy();
+    } catch (e) {
+      if (!shown) { $("mpGrid").innerHTML = ""; var empty = $("mpEmpty"); empty.hidden = false; empty.textContent = "Can't load products."; $("mpCount").textContent = ""; }
+    } finally { if (!shown) busyOff(); }
   }
 
   function onMyClick(e) {
@@ -802,6 +828,7 @@
       var j = await r.json();
       if (j.ok) {
         mine.products = mine.products.filter(function (x) { return String(x.id) !== String(id); });
+        cacheSet("products", mine.products);
         if (p) delete myIds[p.productId];
         renderMy(); if (store.loaded) renderStore(); ok(T("sd.removed"));
       } else if (j.auth) { reloginSoon(j); }
@@ -810,7 +837,7 @@
   }
 
   /* ------------------------------ Wallet / Money Withdraw ---------------- */
-  var wallet = { data: null };
+  var wallet = { data: null, cached: false };
   function money(n) { n = Number(n) || 0; return (n < -0.004 ? "−$" : "$") + Math.abs(n).toFixed(2); }   // negative wallet → "−$64.05"
   function fmtDate(iso) { var d = new Date(iso); return isNaN(d) ? "" : IST_DATE.format(d); }   // IST, e.g. 27/11/2026
   function txTypeLabel(t) { return t === "deposit" ? T("sd.deposit") : t === "withdraw" ? T("sd.withdraw2") : t === "guarantee" ? T("sd.guaranteet") : t === "purchase" ? T("sd.purchase") : t === "earning" ? T("sd.earning") : t === "orderpay" ? T("sd.orderpay") : t === "package" ? T("sd.pkgtx") : t; }
@@ -828,13 +855,16 @@
 
   // interactive=true → if the session is stale, bounce to re-login (so a seller
   // who hasn't signed in since the token change sees fresh balances).
+  var _walletFly = null;   // a wallet request already on its way is shared, not repeated
   async function fetchWallet(interactive) {
     if (!session.token) { if (interactive) reloginSoon(); return null; }
     try {
-      var r = await fetch(CONFIG.API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({ action: "sellerWallet", token: session.token }) });
-      var j = await r.json();
-      if (j.ok) { wallet.data = j; paintWalletStats(j.balances); applyProfile(j.seller); paintPackage(); return j; }
+      if (!_walletFly) _walletFly = fetch(CONFIG.API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ action: "sellerWallet", token: session.token }) })
+        .then(function (r) { return r.json(); })
+        .finally(function () { _walletFly = null; });
+      var j = await _walletFly;
+      if (j.ok) { wallet.data = j; wallet.cached = false; cacheSet("wallet", j); paintWalletStats(j.balances); applyProfile(j.seller); paintPackage(); return j; }
       if (j.auth && (interactive || j.frozen)) reloginSoon(j);
     } catch (e) {}
     return null;
@@ -880,9 +910,11 @@
 
   async function ensureWallet() {
     $("wlEmpty").hidden = true;
-    if (wallet.data) renderWallet();               // instant, refreshed below
-    else $("wlHist").innerHTML = skelRows(5);
+    var shown = !!wallet.data;
+    if (shown) renderWallet();               // instant, refreshed below
+    else { $("wlHist").innerHTML = skelRows(5); busyOn(); }
     var d = await fetchWallet(true);   // re-login if the session is stale
+    if (!shown) busyOff();
     if (d) renderWallet();
     else if (!wallet.data) { $("wlHist").innerHTML = ""; var e = $("wlEmpty"); e.hidden = false; e.textContent = "Can't load wallet."; }
   }
@@ -1083,7 +1115,7 @@
     if (!session.token || !CONFIG.API_URL) return Promise.resolve(null);
     orders.busy = chatPost({ action: "sellerOrders" }).then(function (j) {
       orders.busy = null;
-      if (j && j.ok) { orders.list = j.orders || []; paintOrderStats(); }
+      if (j && j.ok) { orders.list = j.orders || []; cacheSet("orders", orders.list); paintOrderStats(); }
       else if (j && j.auth) reloginSoon(j);
       return orders.list;
     }, function () { orders.busy = null; return orders.list; });
@@ -1304,9 +1336,10 @@
       btn(page + 1, "›", page === pages ? " dis" : "") + (extra || "") + "</div></div>";
   }
   function ensureOrders() {
-    if (!orders.list) { $("ordGrid").innerHTML = skelRows(6); $("ordEmpty").hidden = true; }
+    var shown = !!orders.list;
+    if (!shown) { $("ordGrid").innerHTML = skelRows(6); $("ordEmpty").hidden = true; busyOn(); }
     else renderOrders();
-    fetchOrders().then(function () { if (!$("viewOrders").hidden) renderOrders(); });
+    fetchOrders().then(function () { if (!shown) busyOff(); if (!$("viewOrders").hidden) renderOrders(); });
   }
 
   /* ---------------------------- Support chat ----------------------------- */
@@ -1471,8 +1504,17 @@
     if ($("wlRecharge")) $("wlRecharge").addEventListener("click", function () { openRecharge("deposit"); });
     if ($("wlType")) $("wlType").addEventListener("change", renderWallet);
     // Guarantee Recharge: kept for layout only (guarantee money is set by staff) — no action.
-    fetchWallet();   // populate Guarantee Money, Total Products and Wallet Balance cards
-    pollSellerTx();  // silent background refresh (no sound/voice alerts)
+    // Last saved figures first (instant), then fresh ones from the server.
+    var cw = cacheGet("wallet");
+    if (cw && cw.balances) { wallet.data = cw; wallet.cached = true; paintWalletStats(cw.balances); }
+    var co = cacheGet("orders");
+    if (Array.isArray(co)) { orders.list = co; paintOrderStats(); }
+    var cp = cacheGet("products");
+    if (Array.isArray(cp)) { mine.products = cp; mine.cached = true; myIds = {}; cp.forEach(function (p) { myIds[p.productId] = true; }); }
+    if (!cw) busyOn();   // first visit on this device: nothing to show yet
+    pollSellerTx().then(function () { if (!cw) busyOff(); });  // wallet cards + silent background refresh (no sound/voice alerts)
+    // Products list ready before it's opened (the Storehouse marks use it too).
+    setTimeout(function () { if (!mine.loaded) fetchMine().then(function () { if (!$("viewProducts").hidden) renderMy(); if (store.loaded) renderStore(); }, function () {}); }, 1200);
     _sTxTimer = setInterval(pollSellerTx, 20000);
 
     // Lock page scroll whenever a modal is open (background stays non-interactive).

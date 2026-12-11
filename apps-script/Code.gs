@@ -675,12 +675,26 @@ function createSession(kind, userId, token) {
   return exp;
 }
 // The account id behind a token (throws AUTH: … when unknown or expired).
+// A checked sign-in is remembered in the script cache for up to 5 minutes, so
+// most requests skip reading the Sessions tab. Logging out, a new password or a
+// disabled account deletes the session row AND its cache entry (purgeSessions),
+// so those still take effect at once.
+var SESSION_CACHE_SECS = 300;
 function sessionUser(kind, token) {
   if (!token) throw new Error("AUTH: Please sign in again.");
-  var h = sha256(String(token));
+  var h = sha256(String(token)), cache = CacheService.getScriptCache(), now = new Date();
+  try {
+    var hit = JSON.parse(cache.get("sess_" + h) || "null");
+    if (hit && hit.k === kind) {
+      if (!(new Date(hit.e) > now)) throw new Error("AUTH: Your session expired. Please sign in again.");
+      return String(hit.u);
+    }
+  } catch (e) { if (/^AUTH: /.test(e.message)) throw e; }
   var row = readRows("sessions").filter(function (r) { return r.kind === kind && String(r.tokenHash) === h; })[0];
   if (!row) throw new Error("AUTH: Your session is no longer valid. Please sign in again.");
-  if (!(new Date(row.expiresAt) > new Date())) throw new Error("AUTH: Your session expired. Please sign in again.");
+  var exp = new Date(row.expiresAt);
+  if (!(exp > now)) throw new Error("AUTH: Your session expired. Please sign in again.");
+  try { cache.put("sess_" + h, JSON.stringify({ k: kind, u: String(row.user_id), e: exp.toISOString() }), Math.max(1, Math.min(SESSION_CACHE_SECS, Math.floor((exp - now) / 1000)))); } catch (e) {}
   return String(row.user_id);
 }
 // "Log out" on one device: drop just that sign-in (other devices stay signed in).
@@ -695,9 +709,13 @@ function endSessions(kind, userId) {
 }
 // Delete the session rows matching `drop` (bottom-up so row numbers stay valid).
 function purgeSessions(drop) {
-  var sh = sheet("sessions"), rows = readRows("sessions");
-  for (var i = rows.length - 1; i >= 0; i--) if (rows[i].id === "" || drop(rows[i])) sh.deleteRow(i + 2);
+  var sh = sheet("sessions"), rows = readRows("sessions"), gone = [];
+  for (var i = rows.length - 1; i >= 0; i--) if (rows[i].id === "" || drop(rows[i])) {
+    sh.deleteRow(i + 2);
+    if (rows[i].tokenHash) gone.push("sess_" + rows[i].tokenHash);
+  }
   dropRowsCache();
+  if (gone.length) try { CacheService.getScriptCache().removeAll(gone); } catch (e) {}
 }
 
 // Resolve a seller from their sign-in token (throws AUTH: … when invalid/expired).
@@ -785,7 +803,14 @@ function shopProducts(sellerId, pub) {
   });
   return out;
 }
-function publicCatalogMap() { var m = {}; readProducts(false).forEach(function (p) { m[String(p.id)] = p; }); return m; }
+// The public catalog as { productId: product }, from the 2-minute catalog cache
+// (so opening a shop page or searching shops doesn't rebuild the whole catalog).
+function publicCatalogMap() {
+  var m = {}, list;
+  try { list = JSON.parse(publicCatalogJson()).products || []; } catch (e) { list = readProducts(false); }
+  list.forEach(function (p) { m[String(p.id)] = p; });
+  return m;
+}
 function shopCard(v, count) {
   return { id: Number(v.id) || v.id, shopName: String(v.shopName || v.name || "Shop #" + v.id), shopImage: String(v.shopImageURL || ""),
            verified: truthyFlag(v.shop_status), rating: clampRating(v.rating), products: count, since: shopIso(v.createdAt) };

@@ -115,7 +115,7 @@ window.ADMIN = (function () {
     // Clicked "Log out" (no message): end this device's sign-in on the server too.
     if (!msg && session && session.token) post({ action: "logout", token: session.token });
     if (_expTimer) { clearTimeout(_expTimer); _expTimer = null; }
-    localStorage.removeItem(SKEY); session = null; catalog = null;
+    localStorage.removeItem(SKEY); session = null; catalog = null; _mem = {}; _served = [];
     if (_txTimer) { clearInterval(_txTimer); _txTimer = null; }
     if (_visTimer) { clearInterval(_visTimer); _visTimer = null; }
     if (_chatTimer) { clearInterval(_chatTimer); _chatTimer = null; }
@@ -130,11 +130,45 @@ window.ADMIN = (function () {
       return await r.json();
     } catch (e) { return { ok: false, error: "Can't reach the server. Check your connection and that the Apps Script is deployed." }; }
   }
+  // Page data is kept in memory for this tab: opening a page you've already seen
+  // is instant (the last copy), and it's refreshed from the server straight
+  // after (see revalidate). Any save/delete empties the memory, so the page
+  // shown after an edit is always fresh. Background checks are never kept.
+  var READ_OPS = { stats: 1, listOrders: 1, listCatalog: 1, listWallet: 1, listPackages: 1, listAdmins: 1, listVisitors: 1 };
+  var NO_CLEAR = { walletFeed: 1, visitorBadge: 1, chatList: 1, chatThread: 1, chatImage: 1, sellerBank: 1, sellerShop: 1 };
+  var _mem = {}, _served = [], _routeSeq = 0, _redraw = false;
   async function api(op, payload) {
+    var key = op + "|" + JSON.stringify(payload || {});
+    if (READ_OPS[op] && _mem[key]) { _served.push({ key: key, op: op, payload: payload || {} }); return _mem[key]; }
     var res = await post({ action: "admin", token: session && session.token, op: op, payload: payload || {} });
     if (res.auth) { logout(res.error); throw new Error(res.error); }
+    if (res.ok && READ_OPS[op]) _mem[key] = res;
+    else if (res.ok && !READ_OPS[op] && !NO_CLEAR[op]) _mem = {};   // something changed
     if (res.ok && (op === "updateTx" || op === "addTx")) refreshTxBadge();
     return res;
+  }
+  // After a page opened from memory: fetch its data again; if anything changed
+  // (and the person isn't in the middle of something) redraw it, keeping the
+  // scroll position.
+  async function revalidate(seq) {
+    var used = _served.splice(0), changed = false;
+    if (!used.length || !session) return;
+    var token = session.token;
+    await Promise.all(used.map(function (u) {
+      return post({ action: "admin", token: token, op: u.op, payload: u.payload }).then(function (res) {
+        if (res.auth) { changed = false; logout(res.error); return; }
+        if (!res.ok || !session) return;
+        if (JSON.stringify(res) !== JSON.stringify(_mem[u.key])) { changed = true; if (u.op === "listCatalog") catalog = null; }
+        _mem[u.key] = res;
+      });
+    }));
+    if (!changed || seq !== _routeSeq || !session) return;
+    if (document.querySelector(".adm-modal-back")) return;   // a dialog is open — shown fresh next time
+    var a = document.activeElement;
+    if (a && $("admView").contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;   // typing / choosing
+    var y = window.scrollY;
+    _redraw = true; route();   // drawn from the fresh copy — no second check
+    requestAnimationFrame(function () { window.scrollTo(0, y); });
   }
 
   /* -------------------------------- init ---------------------------------- */
@@ -409,10 +443,13 @@ window.ADMIN = (function () {
     $("admView").onclick = null;
     if (_chatW) { _chatW.destroy(); _chatW = null; }
     $("admView").innerHTML = skeleton();
+    if (window.MMLOAD) MMLOAD.pageStart();
+    var _off = function () { if (window.MMLOAD) MMLOAD.pageDone(); };
+    var seq = ++_routeSeq, check = !_redraw; _served = []; _redraw = false;
     ({ dashboard: viewDashboard, orders: viewOrders, products: viewProducts, categories: viewCategories,
        banners: viewBanners, vendors: viewVendors, wallet: viewWallet, packages: viewPackages, chat: viewChat, visitors: viewVisitors, admins: viewAdmins })[r]().catch(function (e) {
       if (session) $("admView").innerHTML = '<div class="msg err">'+esc(e.message || e)+'</div>';
-    });
+    }).then(function () { _off(); if (check && seq === _routeSeq) revalidate(seq); }, _off);
   }
 
   function toast(msg, err) {
@@ -422,7 +459,7 @@ window.ADMIN = (function () {
   }
 
   async function getCatalog(force) {
-    if (catalog && !force) return catalog;
+    if (catalog && !force) { _served.push({ key: "listCatalog|{}", op: "listCatalog", payload: {} }); return catalog; }   // refreshed by revalidate
     var res = await api("listCatalog");
     if (!res.ok) throw new Error(res.error);
     catalog = { categories: res.categories || [], vendors: res.vendors || [], products: res.products || [], banners: res.banners || [], staff: res.staff || [], packages: res.packages || [] };
