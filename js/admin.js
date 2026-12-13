@@ -55,6 +55,7 @@ window.ADMIN = (function () {
     bell: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9z"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>',
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
     chevDown: '<path d="M6 9l6 6 6-6"/>',
+    filter: '<path d="M4 5h16l-6.5 7.5V19l-3 1.5v-8z"/>',
     ban: '<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/>',
     unlock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.7-1.5"/>',
     chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.9A8 8 0 1 1 21 12z"/><path d="M8.5 11h.01M12 11h.01M15.5 11h.01"/>'
@@ -503,7 +504,7 @@ window.ADMIN = (function () {
       '</div>'+
       '<div class="adm-grid2">'+
         '<section class="adm-card"><div class="adm-card-head"><h2>Recent orders</h2><a href="#orders">View all</a></div>'+
-          (res.recentOrders.length ? ordersTable(res.recentOrders, false) : empty("No orders yet", "Orders placed on the shop appear here."))+
+          (res.recentOrders.length ? ordersTable(res.recentOrders, false, 1) : empty("No orders yet", "Orders placed on the shop appear here."))+
         '</section>'+
         '<section class="adm-card"><div class="adm-card-head"><h2>Orders by status</h2></div>'+
           '<div class="adm-bars">'+STATUSES.map(function (st) {
@@ -524,7 +525,7 @@ window.ADMIN = (function () {
   // The chosen seller's product cards, a page at a time (kept after creating an
   // order). A page is always full rows: 3 rows on wide screens (4 a row → 12,
   // 5 a row → 15), 5 rows of 2 on phones (10).
-  var shopPage = 1;
+  var shopPage = 1, shopCat = "", shopSort = "rel";
   function shopPerPage() {
     var box = $("ordShop"), w = box ? box.clientWidth - 40 : 900;   // minus the card's padding
     var cols = window.innerWidth <= 640 ? 2 : Math.max(1, Math.floor((w + 14) / (170 + 14)));   // .adm-pgrid: minmax(170px,1fr), gap 14px
@@ -546,11 +547,11 @@ window.ADMIN = (function () {
       $("ordStatus").innerHTML = '<option value="">All statuses ('+base.length+')</option>'+
         STATUSES.map(function (st) { var n = base.filter(function (o) { return o.status === st; }).length;
           return '<option value="'+st+'"'+(orderFilter === st ? " selected" : "")+'>'+stLabel(st)+' ('+n+')</option>'; }).join("");
-      $("ordersHead").innerHTML = orderSeller ? "<h3>Orders for "+esc(sellerName(sellers.filter(function (s) { return String(s.id) === orderSeller; })[0] || {}))+"</h3>" : "";
+      $("ordersTitle").textContent = orderSeller ? "Orders for " + sellerName(sellers.filter(function (s) { return String(s.id) === orderSeller; })[0] || {}) : "All orders";
       var pages = Math.max(1, Math.ceil(list.length / ORDERS_PER_PAGE));
       orderPage = Math.min(Math.max(1, orderPage), pages);
       var from = (orderPage - 1) * ORDERS_PER_PAGE, pageList = list.slice(from, from + ORDERS_PER_PAGE);
-      $("ordersBox").innerHTML = list.length ? ordersTable(pageList, true) + pager(orderPage, pages, from + 1, from + pageList.length, list.length) : empty("No orders",
+      $("ordersBox").innerHTML = list.length ? ordersTable(pageList, true, from + 1) + pager(orderPage, pages, from + 1, from + pageList.length, list.length) : empty("No orders",
         orderFilter ? "No orders with this status." : orderSeller ? "No orders for this seller yet. Pick a product above to place one." : "Orders placed on the shop appear here.");
     }
     $("admView").innerHTML =
@@ -560,30 +561,71 @@ window.ADMIN = (function () {
             (sellers.length ? "Create order for seller…" : "No sellers available")+'</option>'+
           sellers.map(function (s) { return '<option value="'+esc(s.id)+'"'+(String(s.id) === orderSeller ? " selected" : "")+'>'+esc(sellerName(s))+(s.status === "pending" ? " (pending)" : "")+'</option>'; }).join("")+
         '</select></label>'+
-        '<select id="ordStatus" aria-label="Filter by status"></select>'+
         '<button class="btn btn-ghost adm-btn" type="button" id="ordRefresh">'+svg("refresh")+' Refresh</button>'+
+        // The chosen seller's products: category + sort (like the seller's Product Storehouse).
+        '<div class="adm-shopfilters" id="ordShopFilters" hidden>'+
+          '<select id="ordCat" aria-label="Filter products by category"></select>'+
+          '<select id="ordSort" aria-label="Sort products">'+
+            [["rel", "Sort"], ["price-asc", "Price: low to high"], ["price-desc", "Price: high to low"], ["rating", "Top rated"], ["disc", "Biggest discount"], ["stock", "Most in stock"]]
+              .map(function (o) { return '<option value="'+o[0]+'"'+(shopSort === o[0] ? " selected" : "")+'>'+o[1]+'</option>'; }).join("")+
+          '</select>'+
+        '</div>'+
       '</div>'+
       '<section id="ordShop"></section>'+
-      '<div class="adm-sechead" id="ordersHead"></div>'+
+      // The status filter sits on the orders list's own heading (right side).
+      '<div class="adm-sechead adm-ordhead"><h3 id="ordersTitle"></h3>'+
+        '<label class="adm-ordfilter">'+svg("filter", 16)+'<select id="ordStatus" aria-label="Filter orders by status"></select></label></div>'+
       '<section class="adm-card adm-flush" id="ordersBox"></section>';
     draw();
     loadShop();
-    $("ordSeller").onchange = function () { orderSeller = this.value; orderFilter = ""; orderPage = 1; shopPage = 1; draw(); loadShop(); };
+    $("ordSeller").onchange = function () { orderSeller = this.value; orderFilter = ""; orderPage = 1; shopPage = 1; shopCat = ""; draw(); loadShop(); };
+    $("ordCat").onchange = function () { shopCat = this.value; shopPage = 1; if (window._admDrawShop) window._admDrawShop(window._admDrawShop.s); };
+    $("ordSort").onchange = function () { shopSort = this.value; shopPage = 1; if (window._admDrawShop) window._admDrawShop(window._admDrawShop.s); };
     $("ordStatus").onchange = function () { orderFilter = this.value; orderPage = 1; draw(); };
     $("ordRefresh").onclick = function () { route(); };
 
     // The selected seller's products: tap one to place an order on their behalf.
-    var shopItems = [];
+    var shopItems = [], shopCats = [];
+    // The seller's products after the category filter and sort.
+    function shopView() {
+      var list = shopCat ? shopItems.filter(function (p) { return String(p.cat_id) === shopCat; }) : shopItems.slice();
+      var price = function (p) { return Number(p.price) || 0; };
+      var disc = function (p) { var o = Number(p.oldPrice) || 0, n = price(p); return o > n && o > 0 ? (o - n) / o : 0; };
+      if (shopSort === "price-asc") list.sort(function (a, b) { return price(a) - price(b); });
+      else if (shopSort === "price-desc") list.sort(function (a, b) { return price(b) - price(a); });
+      else if (shopSort === "rating") list.sort(function (a, b) { return (b.rating || 0) - (a.rating || 0); });
+      else if (shopSort === "disc") list.sort(function (a, b) { return disc(b) - disc(a); });
+      else if (shopSort === "stock") list.sort(function (a, b) { return (Number(b.qty) || 0) - (Number(a.qty) || 0); });
+      return list;
+    }
+    // "All categories (60)" + only the categories this seller has products in.
+    function paintShopCats() {
+      var sel = $("ordCat"); if (!sel) return;
+      var n = {}; shopItems.forEach(function (p) { if (p.cat_id != null && p.cat_id !== "") n[String(p.cat_id)] = (n[String(p.cat_id)] || 0) + 1; });
+      var cats = shopCats.filter(function (c) { return n[String(c.id)]; });
+      if (shopCat && !n[shopCat]) shopCat = "";
+      sel.innerHTML = '<option value="">All categories ('+shopItems.length+')</option>'+
+        cats.map(function (c) { return '<option value="'+esc(c.id)+'"'+(String(c.id) === shopCat ? " selected" : "")+'>'+esc(c.name)+' ('+n[String(c.id)]+')</option>'; }).join("");
+    }
     async function loadShop() {
       var box = $("ordShop"); if (!box) return;
+      $("ordShopFilters").hidden = !orderSeller;
       if (!orderSeller) { box.innerHTML = ""; return; }
       var sid = orderSeller, s = sellers.filter(function (x) { return String(x.id) === sid; })[0] || {};
       box.innerHTML = '<div class="adm-card adm-shop"><div class="adm-shop-head"><h3>'+esc(sellerName(s))+' — products</h3><span class="adm-cell-sub">Loading…</span></div>'+
         '<div class="adm-pgrid">'+[1, 2, 3, 4].map(function () { return '<div class="adm-pcard sk"><div class="adm-pimg"></div><div class="adm-pbody"><i></i><i></i></div></div>'; }).join("")+'</div></div>';
-      var r = await api("sellerShop", { sellerId: sid });
+      // The catalog (usually cached) adds each product's category, rating and old price.
+      var got = await Promise.all([api("sellerShop", { sellerId: sid }), getCatalog().catch(function () { return null; })]);
+      var r = got[0], cat = got[1];
       if (sid !== orderSeller || !$("ordShop")) return;     // switched seller meanwhile
       if (!r.ok) { box.innerHTML = '<div class="msg err">'+esc(r.error || "Couldn't load products.")+'</div>'; return; }
-      shopItems = (r.products || []).filter(function (p) { return p.status !== "hidden"; });
+      var byPid = {}; ((cat && cat.products) || []).forEach(function (x) { byPid[String(x.id)] = x; });
+      shopCats = (cat && cat.categories) || [];
+      shopItems = (r.products || []).filter(function (p) { return p.status !== "hidden"; }).map(function (p) {
+        var c = byPid[String(p.productId)] || {};
+        p.cat_id = c.cat_id; p.rating = Number(c.rating) || 0; p.oldPrice = Number(c.oldPrice) || 0;
+        return p;
+      });
       drawShop(s);
     }
     if (!window._admShopResize) {
@@ -601,14 +643,15 @@ window.ADMIN = (function () {
     window._admDrawShop = drawShop;
     function drawShop(s) {
       var box = $("ordShop"); if (!box) return;
-      var per = shopPerPage(), pages = Math.max(1, Math.ceil(shopItems.length / per));
+      paintShopCats();
+      var view = shopView(), per = shopPerPage(), pages = Math.max(1, Math.ceil(view.length / per));
       shopPage = Math.min(Math.max(1, shopPage), pages);
-      var from = (shopPage - 1) * per, pageItems = shopItems.slice(from, from + per);
+      var from = (shopPage - 1) * per, pageItems = view.slice(from, from + per);
       drawShop.per = per; drawShop.s = s;
       box.innerHTML = '<div class="adm-card adm-shop">'+
         '<div class="adm-shop-head"><h3>'+esc(sellerName(s))+' — products</h3><span class="adm-cell-sub">'+
-          (shopItems.length ? shopItems.length + " product" + (shopItems.length === 1 ? "" : "s") + " · tap one to create an order" : "")+'</span></div>'+
-        (shopItems.length
+          (shopItems.length ? (view.length !== shopItems.length ? view.length + " of " : "") + shopItems.length + " product" + (shopItems.length === 1 ? "" : "s") + " · tap one to create an order" : "")+'</span></div>'+
+        (view.length
           ? '<div class="adm-pgrid">'+pageItems.map(function (p) {
               // qty = units still available (bought − delivered)
               var left = Math.max(0, Number(p.qty) || 0), bought = p.bought != null ? Number(p.bought) : null, out = left <= 0;
@@ -620,8 +663,10 @@ window.ADMIN = (function () {
               '</button>';
             }).join("")+'</div>'+
             // Its own page buttons, so they don't move the orders table below
-            '<div class="adm-shop-pager">'+pager(shopPage, pages, from + 1, from + pageItems.length, shopItems.length).replace(/data-opage=/g, "data-spage=")+'</div>'
-          : '<div class="adm-empty" style="padding:26px"><h3>No products</h3><p>This seller hasn\'t added any products to their shop yet.</p></div>')+
+            '<div class="adm-shop-pager">'+pager(shopPage, pages, from + 1, from + pageItems.length, view.length).replace(/data-opage=/g, "data-spage=")+'</div>'
+          : shopItems.length
+            ? '<div class="adm-empty" style="padding:26px"><h3>No products in this category</h3><p>Choose another category, or “All categories”.</p></div>'
+            : '<div class="adm-empty" style="padding:26px"><h3>No products</h3><p>This seller hasn\'t added any products to their shop yet.</p></div>')+
       '</div>';
       box.querySelector(".adm-shop").onclick = function (e) {
         var pg = e.target.closest("[data-spage]");
@@ -877,10 +922,11 @@ window.ADMIN = (function () {
     }
     return DATA.productImage({ name: it.name || "Product", imageUrl: src }, size || 80);
   }
-  function ordersTable(list, editable) {
-    var cols = editable ? 8 : 7;
-    return '<div class="adm-table-wrap"><table class="adm-table"><thead><tr><th>Order</th><th>Customer</th><th>Seller</th><th>Items</th><th>Total</th><th>Date</th><th>Status</th>'+(editable ? '<th class="r">Actions</th>' : '')+'</tr></thead><tbody>'+
-      list.map(function (o) {
+  // start = the number of the first row (1, 11, 21… across pages).
+  function ordersTable(list, editable, start) {
+    var cols = editable ? 9 : 8; start = start || 1;
+    return '<div class="adm-table-wrap"><table class="adm-table"><thead><tr><th class="adm-sn">#</th><th>Order</th><th>Customer</th><th>Seller</th><th>Items</th><th>Total</th><th>Date</th><th>Status</th>'+(editable ? '<th class="r">Actions</th>' : '')+'</tr></thead><tbody>'+
+      list.map(function (o, i) {
         var items = Array.isArray(o.items) ? o.items : [];
         var count = items.reduce(function (n, it) { return n + (Number(it.qty) || 1); }, 0);
         var status = editable
@@ -897,7 +943,7 @@ window.ADMIN = (function () {
           (canEdit ? '<button type="button" class="adm-icon-btn" data-oedit="'+esc(o.id)+'" title="Edit order" aria-label="Edit order '+esc(key)+'">'+svg("edit")+'</button>' : '')+
           (canDel ? '<button type="button" class="adm-icon-btn danger" data-odel="'+esc(o.id)+'" title="Delete order" aria-label="Delete order '+esc(key)+'">'+svg("trash")+'</button>' : '')+
           (!canEdit && !canDel ? '<span class="adm-cell-sub">—</span>' : '')+'</div></td>';
-        return '<tr><td>'+(key.charAt(0) === "#" ? '<strong>'+esc(key)+'</strong>' : '<strong class="adm-okey">'+esc(key)+'</strong><div class="adm-cell-sub">#'+esc(o.id)+'</div>')+'</td>'+
+        return '<tr><td class="adm-sn">'+(start + i)+'</td><td>'+(key.charAt(0) === "#" ? '<strong>'+esc(key)+'</strong>' : '<strong class="adm-okey">'+esc(key)+'</strong><div class="adm-cell-sub">#'+esc(o.id)+'</div>')+'</td>'+
           '<td><div class="adm-cell-main">'+esc(o.customer || "Guest")+(o.createdBy ? ' <span class="adm-tag">VIP</span>' : "")+'</div>'+(sub ? '<div class="adm-cell-sub">'+esc(sub)+'</div>' : "")+'</td>'+
           '<td>'+(o.sellerName ? esc(o.sellerName) : '<span class="adm-cell-sub">—</span>')+'</td>'+
           '<td>'+(items.length ? '<div class="adm-oitems">'+

@@ -264,6 +264,7 @@
   .sd-txsel{position:relative;display:flex;align-items:center}
   .sd-txsel svg{position:absolute;left:12px;width:16px;height:16px;fill:none;stroke:#6b7891;stroke-width:1.8;stroke-linejoin:round;pointer-events:none}
   .sd-txsel .sd-select{padding-left:36px;min-width:210px;font-weight:600}
+  .sd-table .sd-sn{width:1%;padding-right:4px;color:var(--muted);font-weight:700;font-variant-numeric:tabular-nums;text-align:right}   /* row numbers 1, 2, 3… */
   @media (max-width:560px){ .sd-txfilter{width:100%;margin-left:0} .sd-txsel{flex:1} .sd-txsel .sd-select{width:100%;min-width:0} }
 
   /* bar chart (sales) */
@@ -1060,7 +1061,12 @@
           </div>
         </div>
         <div class="sd-panel" style="margin-top:16px">
-          <div class="sd-phead"><div><h3 data-i18n="sd.orderrecords">Order records</h3></div></div>
+          <div class="sd-phead sd-txhead"><div><h3 data-i18n="sd.orderrecords">Order records</h3></div>
+            <div class="sd-txfilter">
+              <label class="sd-txsel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 8v5l-4 2v-7z"/></svg>
+                <select id="ordStatus" class="sd-select" data-i18n-al="sd.ordfilter" aria-label="Filter orders by status"></select></label>
+            </div>
+          </div>
           <div id="ordGrid"></div>
           <p class="sd-empty" id="ordEmpty" hidden></p>
         </div>
@@ -1091,12 +1097,12 @@
 <div class="sd-toast" id="sdToast"></div>
 
 <script src="js/config.js?v=20261211c"></script>
-<script src="js/i18n.js?v=20261210a"></script>
+<script src="js/i18n.js?v=20261213a"></script>
 <script src="js/visit.js?v=20261128zf"></script>
 <script src="js/ui.js?v=20261212f"></script>
 <script src="js/auth.js?v=20261127zi"></script>
 <script src="js/login.js?v=20261130a"></script>
 <script src="js/chat.js?v=20261212f"></script>
-<script src="js/seller-dashboard.js?v=20261212d"></script>
+<script src="js/seller-dashboard.js?v=20261213a"></script>
 </body>
 </html>

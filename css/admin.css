@@ -588,3 +588,20 @@ a.adm-kpi:hover{transform:translateY(-2px);box-shadow:var(--shadow-lg)}
 .fw-mid small{font-size:12px;color:#7a8499;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fw-none{padding:18px;text-align:center;color:#7a8499;font-size:13px}
 .fw-sum{margin:10px 2px 0;font-size:13px;color:#56607a}
+
+/* ---- Orders list heading: title on the left, status filter on the right ---- */
+.adm-ordhead{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:4px 0 10px}
+.adm-ordhead h3{margin:0}
+.adm-ordfilter{position:relative;display:flex;align-items:center}
+.adm-ordfilter svg{position:absolute;left:11px;color:var(--muted);pointer-events:none}
+.adm-ordfilter select{height:38px;min-width:190px;padding:0 12px 0 34px;border:1.5px solid var(--line);border-radius:11px;background:var(--card);color:var(--ink);font-size:14px;font-weight:600;cursor:pointer}
+.adm-ordfilter select:focus{outline:none;border-color:#9db6ee;box-shadow:0 0 0 3px rgba(31,88,224,.12)}
+/* Row numbers (1, 2, 3… continuing across pages) */
+.adm-table .adm-sn{width:1%;padding-right:4px;color:var(--muted);font-weight:700;font-variant-numeric:tabular-nums;text-align:right}
+@media (max-width:640px){ .adm-ordfilter{flex:1} .adm-ordfilter select{width:100%} }
+
+/* ---- Orders toolbar: category + sort for the chosen seller's products ---- */
+.adm-shopfilters{display:flex;gap:10px;margin-left:auto;flex:0 1 auto}
+.adm-shopfilters[hidden]{display:none}
+.adm-toolbar .adm-shopfilters select{min-width:190px;font-weight:600;cursor:pointer}
+@media (max-width:640px){ .adm-shopfilters{width:100%;margin-left:0} .adm-toolbar .adm-shopfilters select{flex:1 1 0;min-width:0} }

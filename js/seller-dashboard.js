@@ -1108,7 +1108,8 @@
   // Orders placed for this seller's shop (e.g. by staff for VIP customers).
   // Fills the Orders view, the "Total Orders" card, the "This month" counters
   // and the sidebar badge (new = still "received").
-  var orders = { list: null, busy: null, page: 1 };
+  var orders = { list: null, busy: null, page: 1, status: "" };
+  var ORDER_STATUSES = ["pending", "processing", "shipped", "delivered", "cancelled"];
   var ORDERS_PER_PAGE = 10;
   function fetchOrders() {
     if (orders.busy) return orders.busy;
@@ -1183,21 +1184,30 @@
     $("osDoneAmt").textContent = money(done.amt); $("osDoneProfit").textContent = money(done.profit); $("osDoneCount").textContent = lbl(done.n);
   }
   function renderOrders() {
-    var grid = $("ordGrid"), e = $("ordEmpty"), all = orders.list || [];
+    var grid = $("ordGrid"), e = $("ordEmpty"), every = orders.list || [];
     paintOrderSummary();
-    if (!all.length) { grid.innerHTML = ""; e.hidden = false; e.textContent = T("sd.noorders"); return; }
+    // Status filter (next to "Order records"), with how many orders each has.
+    var sel = $("ordStatus");
+    if (sel) sel.innerHTML = '<option value="">' + esc(T("sd.allstatuses")) + " (" + every.length + ")</option>" +
+      ORDER_STATUSES.map(function (st) {
+        var n = every.filter(function (o) { return o.status === st; }).length;
+        return '<option value="' + st + '"' + (orders.status === st ? " selected" : "") + ">" + esc(T("sd.st." + st)) + " (" + n + ")</option>";
+      }).join("");
+    var all = orders.status ? every.filter(function (o) { return o.status === orders.status; }) : every;
+    if (!all.length) { grid.innerHTML = ""; e.hidden = false; e.textContent = T(every.length ? "sd.nostatusorders" : "sd.noorders"); return; }
     e.hidden = true;
     // 10 orders per page (newest first)
     var pages = Math.max(1, Math.ceil(all.length / ORDERS_PER_PAGE));
     orders.page = Math.min(Math.max(1, orders.page || 1), pages);
     var from = (orders.page - 1) * ORDERS_PER_PAGE, list = all.slice(from, from + ORDERS_PER_PAGE);
-    grid.innerHTML = '<div class="sd-tablewrap"><table class="sd-table"><thead><tr>' +
+    grid.innerHTML = '<div class="sd-tablewrap"><table class="sd-table"><thead><tr><th class="sd-sn">#</th>' +
       "<th>" + esc(T("sd.th.orderkey")) + "</th><th>" + esc(T("sd.th.product")) + "</th><th>" + esc(T("sd.customer")) + "</th>" +
       "<th>" + esc(T("sd.amount")) + "</th><th>" + esc(T("sd.profit")) + "</th><th>" + esc(T("sd.date")) + "</th><th>" + esc(T("sd.status")) + "</th>" +
-      "</tr></thead><tbody>" + list.map(function (o) {
+      "</tr></thead><tbody>" + list.map(function (o, i) {
         var it = (o.items && o.items[0]) || {}, more = (o.items || []).length - 1;
         var key = String(o.identifier || "").trim() || "#" + o.id;   // the sheet's identifier column
         return '<tr class="' + esc(o.status) + '">' +
+          '<td class="sd-sn">' + (from + i + 1) + "</td>" +   // 1, 2, 3… continuing across pages
           '<td><span class="sd-okey">' + esc(key) + "</span></td>" +
           '<td><div class="sd-oprod"><span class="sd-oimg">' + (it.imageUrl ? '<img src="' + esc(it.imageUrl) + '" alt="" loading="lazy">' : "") + "</span>" +
             '<div style="min-width:0"><div class="sd-oname" title="' + esc(it.name || "") + '">' + esc(it.name || "—") + (more > 0 ? " +" + more : "") + "</div>" +
@@ -1625,6 +1635,7 @@
     startChatWatch();
     fetchOrders();
     document.addEventListener("i18n:change", function () { if (orders.list && !$("viewOrders").hidden) renderOrders(); });
+    if ($("ordStatus")) $("ordStatus").addEventListener("change", function () { orders.status = this.value; orders.page = 1; renderOrders(); });
     if ($("ordGrid")) $("ordGrid").addEventListener("click", function (e) {
       var ed = e.target.closest("[data-ostatus]");
       if (ed) { var o = (orders.list || []).filter(function (x) { return String(x.id) === ed.getAttribute("data-ostatus"); })[0]; if (o && o.status === "pending") openOrderStatus(o); return; }
