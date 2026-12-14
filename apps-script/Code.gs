@@ -2402,7 +2402,7 @@ function adminCall(b) {
       saveCategory:    function () { return saveCategoryRec(p); },      // uploads first, then a short lock
       deleteCategory:  function () { return withLock(function () { return deleteCategoryRec(p.id); }); },
       saveVendor:      function () { return withLock(function () { return adminSaveVendor(p, me.data); }); },
-      deleteVendor:    function () { return withLock(function () { return deleteSellerRec(p.id); }); },
+      deleteVendor:    function () { return deleteSellerRec(p.id); },     // sheets under the lock, then the Drive clean-up
       listWallet:      function () { return adminWallet(me.data); },
       walletFeed:      function () { return walletFeed(me.data, p.sinceId); },
       addTx:           function () { return withLock(function () { return adminAddDeposit(p, me.data); }); },
@@ -2660,14 +2660,86 @@ function deleteCategoryRec(id) {
   if (res.ok && cur && cur.cat_img_url) deleteDriveFile(cur.cat_img_url);
   return res;
 }
+// Deleting a seller removes EVERYTHING of theirs, to free space:
+//   Sheets  Sellers row + their SellerProducts, Orders, Transactions,
+//           Messages (chat), Wallet, bank_accounts and Sessions rows
+//   Drive   their whole  seller/images/<id>/  folder — shop image,
+//           certificates, chat photos, payment vouchers — plus the
+//           certificate files themselves.
+// Catalog products are shared by every seller and stay. A chat photo that was
+// FORWARDED to another seller is moved into that seller's chat folder first, so
+// the other conversation keeps working. The sheet rows go under the lock; the
+// slow Drive clean-up runs after it.
+var SELLER_TABLES = ["sellerproducts", "orders", "transactions", "messages", "wallet", "bank_accounts"];
 function deleteSellerRec(id) {
-  var cur = readRows("sellers").filter(function (v) { return String(v.id) === String(id); })[0];
-  var res = deleteIfUnused("sellers", id, "vendor_id", "seller");
-  if (res.ok) {
-    if (cur) { deleteDriveFile(cur.certFront); deleteDriveFile(cur.certBack); }
-    try { var it = driveImagesFolder("seller").getFoldersByName(String(id)); while (it.hasNext()) it.next().setTrashed(true); } catch (e) {}
+  var sid = String(id == null ? "" : id).trim();
+  if (!sid) return { ok: false, error: "Choose a seller to delete." };
+  var cur = null, counts = {}, keepImgs = [];
+  var res = withLock(function () {
+    cur = readRows("sellers").filter(function (v) { return String(v.id) === sid; })[0];
+    if (!cur) return { ok: false, error: "Seller not found — it may already be deleted." };
+    // Chat photos of this seller's folder that other sellers' messages still use (forwarded).
+    var mine = {};
+    readRows("messages").forEach(function (r) { if (String(r.seller_id) === sid) parseImages(r.images_json).forEach(function (u) { mine[driveIdFromUrl(u)] = u; }); });
+    readRows("messages").forEach(function (r) {
+      if (String(r.seller_id) === sid) return;
+      parseImages(r.images_json).forEach(function (u) { var fid = driveIdFromUrl(u); if (mine[fid]) { keepImgs.push({ url: u, to: String(r.seller_id) }); delete mine[fid]; } });
+    });
+    SELLER_TABLES.forEach(function (key) { counts[key] = deleteRowsWhere(key, "seller_id", sid); });
+    endSessions("seller", sid);
+    var d = deleteRecord("sellers", sid);
+    if (!d.ok) return d;
+    return { ok: true };
+  });
+  if (!res.ok) return res;
+  // Drive (outside the lock): keep forwarded photos, then remove the seller's folder.
+  keepImgs.forEach(function (k) { try { moveDriveFile(k.url, driveChild(driveChild(driveImagesFolder("seller"), k.to), "chat")); } catch (e) {} });
+  deleteDriveFile(cur.certFront); deleteDriveFile(cur.certBack); deleteDriveFile(cur.shopImageURL);
+  var folders = 0;
+  try { var it = driveImagesFolder("seller").getFoldersByName(sid); while (it.hasNext()) { deleteDriveFolder(it.next()); folders++; } } catch (e) {}
+  return { ok: true, removed: { products: counts.sellerproducts || 0, orders: counts.orders || 0, transactions: counts.transactions || 0,
+           messages: counts.messages || 0, folders: folders } };
+}
+
+// Delete every row of a tab whose `col` equals `value`; returns how many.
+// Rows are removed bottom-up in runs of neighbouring rows (keeps each row's
+// own cell formats). When the matches are scattered over many runs, the tab is
+// rewritten once instead — values AND number formats move up together — which
+// is far faster than hundreds of single-row deletes. Call inside withLock.
+function deleteRowsWhere(key, col, value) {
+  var sh = sheet(key), last = sh.getLastRow(), width = sh.getLastColumn();
+  if (last < 2 || width < 1) return 0;
+  var hdr = sheetHeaders(key), c = hdr.indexOf(col);
+  if (c < 0) return 0;
+  var rng = sh.getRange(2, 1, last - 1, width), vals = rng.getValues(), hit = [], runs = 0;
+  for (var i = 0; i < vals.length; i++) {
+    var m = String(vals[i][c]) === String(value) && vals[i][c] !== "";
+    hit.push(m);
+    if (m && (i === 0 || !hit[i - 1])) runs++;
   }
-  return res;
+  var n = hit.filter(Boolean).length;
+  if (!n) return 0;
+  if (runs <= 25) {
+    for (var j = vals.length - 1; j >= 0; j--) {
+      if (!hit[j]) continue;
+      var end = j; while (j > 0 && hit[j - 1]) j--;
+      sh.deleteRows(j + 2, end - j + 1);
+    }
+  } else {
+    var fmts = rng.getNumberFormats(), keepV = [], keepF = [];
+    for (var k = 0; k < vals.length; k++) if (!hit[k]) { keepV.push(vals[k]); keepF.push(fmts[k]); }
+    if (keepV.length) { var top = sh.getRange(2, 1, keepV.length, width); top.setNumberFormats(keepF); top.setValues(keepV); }
+    sh.deleteRows(2 + keepV.length, n);
+  }
+  dropRowsCache();
+  return n;
+}
+// Remove a Drive folder with everything in it: permanently when the advanced
+// "Drive API" service is enabled, else to the Drive trash (emptied after 30 days).
+function deleteDriveFolder(folder) {
+  try { if (typeof Drive !== "undefined" && Drive.Files && Drive.Files.remove) { Drive.Files.remove(folder.getId()); return true; } } catch (e) {}
+  try { folder.setTrashed(true); return true; } catch (e) {}
+  return false;
 }
 // Deleting a product also removes its uploaded images + its products/images/<id> folder.
 function deleteProductRec(id) {

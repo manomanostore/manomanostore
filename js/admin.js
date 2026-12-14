@@ -1422,10 +1422,16 @@ window.ADMIN = (function () {
       if (b.dataset.edit) vendorForm(v);
       if (b.dataset.del) {
         if (!(await confirmDialog({ title: "Delete this seller?", confirmLabel: "Delete seller",
-          message: "<b>" + esc(v.shopName || v.name) + "</b> will be deleted along with their uploaded documents. They won't be able to sign in. This can't be undone." }))) return;
+          message: "<b>" + esc(v.shopName || v.name) + "</b> and <b>all</b> of their records will be permanently deleted: shop &amp; images, added products, " +
+            "orders, wallet transactions, chats and uploaded documents. They won't be able to sign in. This can't be undone." }))) return;
+        b.disabled = true;
         var r = await api("deleteVendor", { id: v.id });
+        b.disabled = false;
         if (!r.ok) { toast(r.error, true); return; }
-        catalogChanged(); toast("Seller deleted"); route();
+        var x = r.removed || {}, n = function (k, one) { return (x[k] || 0) + " " + one + ((x[k] || 0) === 1 ? "" : "s"); };
+        catalogChanged();
+        toast("Seller deleted · " + [n("products", "product"), n("orders", "order"), n("transactions", "transaction"), n("messages", "message")].join(", ") + " removed");
+        route();
       }
     };
   }
