@@ -424,8 +424,23 @@ a.adm-kpi:hover{transform:translateY(-2px);box-shadow:var(--shadow-lg)}
 .adm-vis .adm-vis-no{width:44px;text-align:center;color:var(--muted,#6b7280);font-weight:700;font-variant-numeric:tabular-nums;padding-right:4px}
 .adm-clip{max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .adm-vis-n{display:inline-block;margin-top:3px;padding:1px 8px;border-radius:999px;background:#eef2ff;color:#3b4bb8;font-weight:600;font-size:12px}
-.adm-vis-blk{display:inline-block;margin-top:3px;padding:1px 8px;border-radius:999px;background:#fdecec;color:#c62828;font-weight:700;font-size:12px}
-.adm-vis tr.is-blocked td{background:#fff7f7}
+.adm-vis-blk{display:inline-flex;align-items:center;gap:4px;margin-top:3px;padding:2px 9px;border-radius:999px;background:#7f1d1d;color:#fff;font-weight:700;font-size:11.5px;letter-spacing:.02em;text-transform:uppercase}
+/* Blocked device: deep red row, dark red text and a solid accent bar on the left */
+.adm-vis tr.is-blocked td{background:#f9e3e3;color:#7f1d1d;border-bottom-color:#efc4c4}
+.adm-vis tr.is-blocked td:first-child{box-shadow:inset 4px 0 0 #8b1a1a}
+.adm-vis tr.is-blocked .adm-cell-main,.adm-vis tr.is-blocked .adm-code{color:#7f1d1d}
+.adm-vis tr.is-blocked .adm-cell-sub{color:#9f3a3a}
+.adm-vis tr.is-blocked:hover td{background:#f4d4d4}
+.adm-vis tr.is-sel td{background:#eef4ff}
+.adm-vis .adm-vis-chk{width:36px;text-align:center;padding-right:0}
+.adm-vis .adm-vis-chk input{width:17px;height:17px;cursor:pointer;accent-color:#c62828;vertical-align:middle}
+.adm-vis .adm-vis-chk input:disabled{cursor:not-allowed;opacity:.45}
+.adm-vis .adm-vis-rmk{min-width:140px;max-width:220px}
+.adm-vis-rmktxt{font-size:13px;line-height:1.35;white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;margin-bottom:4px}
+.adm-vis-rmkbtn{display:inline-flex;align-items:center;gap:4px;border:1px dashed var(--line,#d6dbe3);background:transparent;border-radius:8px;padding:3px 9px;font:inherit;font-size:12px;font-weight:600;color:var(--muted,#6b7280);cursor:pointer}
+.adm-vis-rmkbtn:hover{border-style:solid;color:var(--ink,#111827);border-color:#9aa4b2}
+.adm-vis tr.is-blocked .adm-vis-rmkbtn{color:#7f1d1d;border-color:#e0a9a9}
+#visDel:disabled{opacity:.5;cursor:not-allowed}
 .adm-vis-me{display:inline-block;margin-top:3px;padding:1px 8px;border-radius:999px;background:#e6f6ee;color:#13734a;font-weight:700;font-size:12px}
 .adm-area{display:inline-block;margin-bottom:4px;padding:1px 8px;border-radius:6px;font-size:11.5px;font-weight:700;letter-spacing:.2px}
 .adm-area.web{background:#eef2ff;color:#3b4bb8}.adm-area.seller{background:#fff4e0;color:#9a5b00}.adm-area.admin{background:#f3e8ff;color:#7a2fb8}

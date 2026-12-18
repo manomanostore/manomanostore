@@ -15,11 +15,12 @@ window.ADMIN = (function () {
   var ADMIN_ROLES = ["superadmin", "manager", "staff"];
   // Mirror of PERMS in Code.gs (the server enforces these; here we just hide UI).
   var OP_PERM = {
-    deleteProduct: ["superadmin", "manager"], addProduct: ["superadmin", "manager"], saveCategory: ["superadmin", "manager"],
-    deleteCategory: ["superadmin", "manager"], saveVendor: ADMIN_ROLES,
+    deleteProduct: ["superadmin", "manager"], addProduct: ["superadmin", "manager"], saveProduct: ["superadmin", "manager"], saveCategory: ["superadmin", "manager"],
+    deleteCategory: ["superadmin", "manager"], saveVendor: ADMIN_ROLES, editVendor: ["superadmin", "manager"],
     deleteVendor: ["superadmin", "manager"], importCatalog: ["superadmin", "manager"],
     saveBanner: ["superadmin", "manager"], deleteBanner: ["superadmin", "manager"],
     addTx: ["superadmin", "manager", "staff"], updateTx: ["superadmin", "manager"], setGuarantee: ["superadmin", "manager", "staff"],
+    deleteVisitors: ["superadmin"], visitorRemark: ["superadmin", "manager"],
     listAdmins: ["superadmin"], saveAdmin: ["superadmin"], deleteAdmin: ["superadmin"]
   };
   function role() { return (session && session.admin && session.admin.role) || "superadmin"; }
@@ -997,8 +998,10 @@ window.ADMIN = (function () {
       var pages = Math.max(1, Math.ceil(list.length / PRODUCTS_PER_PAGE));
       prodPage = Math.min(Math.max(1, prodPage), pages);
       var from = (prodPage - 1) * PRODUCTS_PER_PAGE, pageList = list.slice(from, from + PRODUCTS_PER_PAGE);
+      // Staff only VIEW the catalog: no edit/delete buttons (and no Actions column).
+      var canEditP = can("saveProduct"), canDelP = can("deleteProduct"), acts = canEditP || canDelP;
       $("prodBox").innerHTML = list.length ?
-        '<div class="adm-table-wrap"><table class="adm-table"><thead><tr><th>Product</th><th>Category</th><th>Price</th><th>Profit</th><th>Stock</th><th>Status</th><th class="r">Actions</th></tr></thead><tbody>'+
+        '<div class="adm-table-wrap"><table class="adm-table"><thead><tr><th>Product</th><th>Category</th><th>Price</th><th>Profit</th><th>Stock</th><th>Status</th>'+(acts ? '<th class="r">Actions</th>' : '')+'</tr></thead><tbody>'+
         pageList.map(function (p) {
           var hidden = p.status === "hidden";
           return '<tr'+(hidden ? ' class="adm-dim"' : '')+'>'+
@@ -1009,10 +1012,10 @@ window.ADMIN = (function () {
             '<td><span class="adm-profit">'+money(p.sellerProfit || 0)+'</span></td>'+
             '<td>'+(p.quantity === "" || p.quantity == null ? "—" : esc(p.quantity))+'</td>'+
             '<td>'+pill(hidden ? "hidden" : "active", hidden ? "blocked" : "active")+'</td>'+
-            '<td class="r"><div class="adm-actions">'+
-              '<button type="button" class="adm-icon-btn" data-edit="'+esc(p.id)+'" title="Edit" aria-label="Edit '+esc(p.name)+'">'+svg("edit")+'</button>'+
-              (can("deleteProduct") ? '<button type="button" class="adm-icon-btn danger" data-del="'+esc(p.id)+'" title="Delete" aria-label="Delete '+esc(p.name)+'">'+svg("trash")+'</button>' : '')+
-            '</div></td></tr>';
+            (acts ? '<td class="r"><div class="adm-actions">'+
+              (canEditP ? '<button type="button" class="adm-icon-btn" data-edit="'+esc(p.id)+'" title="Edit" aria-label="Edit '+esc(p.name)+'">'+svg("edit")+'</button>' : '')+
+              (canDelP ? '<button type="button" class="adm-icon-btn danger" data-del="'+esc(p.id)+'" title="Delete" aria-label="Delete '+esc(p.name)+'">'+svg("trash")+'</button>' : '')+
+            '</div></td>' : '')+'</tr>';
         }).join("")+'</tbody></table></div>' + pager(prodPage, pages, from + 1, from + pageList.length, list.length)
         : empty("No products match", "Try a different search or filter.");
       $("prodCount").textContent = list.length + " of " + cat.products.length;
@@ -1037,7 +1040,7 @@ window.ADMIN = (function () {
       var b = e.target.closest("button"); if (!b) return;
       if (b.dataset.opage) { if (!b.disabled) { prodPage = Number(b.dataset.opage) || 1; draw(); $("prodBox").scrollIntoView({ behavior: "smooth", block: "start" }); } return; }
       var find = function (id) { return cat.products.filter(function (p) { return String(p.id) === id; })[0]; };
-      if (b.dataset.edit) productForm(find(b.dataset.edit));
+      if (b.dataset.edit && can("saveProduct")) productForm(find(b.dataset.edit));
       if (b.dataset.del) {
         var d = find(b.dataset.del);
         if (!(await confirmDialog({ title: "Delete this product?", confirmLabel: "Delete product",
@@ -1404,7 +1407,10 @@ window.ADMIN = (function () {
             '<td>'+(v.frozen ? pill("frozen", "blocked") : pill(canLogin ? "active" : "pending"))+'</td>'+
             '<td>'+pill(shopOk ? "verified" : "unverified")+'</td>'+
             '<td class="r"><div class="adm-actions">'+
-              '<button type="button" class="adm-icon-btn" data-edit="'+esc(v.id)+'" aria-label="Edit '+esc(v.shopName||v.name)+'">'+svg("edit")+'</button>'+
+              // Staff only VIEW seller details (read-only); manager/superadmin edit.
+              (can("editVendor")
+                ? '<button type="button" class="adm-icon-btn" data-edit="'+esc(v.id)+'" title="Edit" aria-label="Edit '+esc(v.shopName||v.name)+'">'+svg("edit")+'</button>'
+                : '<button type="button" class="adm-icon-btn" data-view="'+esc(v.id)+'" title="View details" aria-label="View '+esc(v.shopName||v.name)+'">'+svg("eye")+'</button>')+
               (can("deleteVendor") ? '<button type="button" class="adm-icon-btn danger" data-del="'+esc(v.id)+'" aria-label="Delete '+esc(v.shopName||v.name)+'">'+svg("trash")+'</button>' : '')+'</div></td></tr>';
         }).join("")+'</tbody></table></div>'
         : venStaff ? empty("No sellers", "No sellers are registered under this staff member yet.")
@@ -1416,10 +1422,12 @@ window.ADMIN = (function () {
     if ($("venStaff")) $("venStaff").onchange = function () { venStaff = this.value; route(); };
     if ($("addVen2")) $("addVen2").onclick = function () { vendorForm(null); };
     $("admView").onclick = async function (e) {
-      var b = e.target.closest("button[data-edit],button[data-del]"); if (!b) return;
-      var v = cat.vendors.filter(function (x) { return String(x.id) === (b.dataset.edit || b.dataset.del); })[0];
+      var b = e.target.closest("button[data-edit],button[data-del],button[data-view]"); if (!b) return;
+      var v = cat.vendors.filter(function (x) { return String(x.id) === (b.dataset.edit || b.dataset.del || b.dataset.view); })[0];
+      if (!v) return;
       // Login access, shop verification and account freeze are changed in the Edit form.
-      if (b.dataset.edit) vendorForm(v);
+      if (b.dataset.view) vendorView(v, v.productCount != null ? v.productCount : (count[String(v.id)] || 0));
+      if (b.dataset.edit) { if (can("editVendor")) vendorForm(v); else vendorView(v); }
       if (b.dataset.del) {
         if (!(await confirmDialog({ title: "Delete this seller?", confirmLabel: "Delete seller",
           message: "<b>" + esc(v.shopName || v.name) + "</b> and <b>all</b> of their records will be permanently deleted: shop &amp; images, added products, " +
@@ -1445,6 +1453,31 @@ window.ADMIN = (function () {
     var exp = String(v.package_expires || "").slice(0, 10);
     return '<span class="adm-pkgpill '+tone+'">'+svg("pkg", 13)+esc(name)+'</span>'+
       '<div class="adm-cell-sub">'+(idx === 0 ? "Free plan" : exp ? "Until "+esc(exp) : "No expiry")+'</div>';
+  }
+  // Read-only seller details (staff: view only, no edit).
+  function vendorView(v, products) {
+    var row = function (k, val, html) { return '<div class="adm-kv"><span>'+esc(k)+'</span><b>'+(html ? val : esc(val || "—"))+'</b></div>'; };
+    var cd = v.createdAt ? new Date(v.createdAt) : null;
+    var since = cd && !isNaN(cd) ? new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric" }).format(cd) : "";
+    var sc = String(v.staffCode || v.invite || "").toUpperCase(), sn = sc ? staffName(sc) : "";
+    var doc = function (url, label) { return url ? '<a class="adm-link" target="_blank" rel="noopener" href="'+esc(url)+'">'+label+'</a>' : '<span class="adm-cell-sub">No '+label.toLowerCase()+'</span>'; };
+    modal("Seller #" + v.id + " — " + (v.shopName || v.name || ""),
+      '<div class="adm-kvs">'+
+        row("Shop name", v.shopName)+row("Contact name", v.name)+
+        row("Email", v.email ? '<a class="adm-link" href="mailto:'+esc(v.email)+'">'+esc(v.email)+'</a>' : "—", true)+
+        row("Phone", v.phone)+
+        row("Login access", (v.frozen ? pill("frozen", "blocked") : pill(v.status === "active" ? "active" : "pending")), true)+
+        row("Shop status", pill(v.shopStatus === "verified" ? "verified" : "unverified"), true)+
+        row("Package", pkgCell(v), true)+
+        row("Products", String(products == null ? (v.productCount || 0) : products))+
+        row("Rating", v.rating === "" || v.rating == null ? "" : String(v.rating) + " / 5")+
+        row("Seller since", since)+
+        row("Staff code", sc ? (sn ? sn + " · " : "") + sc : "")+
+        row("Password", v.hasPassword === false ? "Not set — can't sign in yet" : "Set")+
+        row("Transaction password", v.hasTxPassword ? "Set" : "Not set")+
+        row("Certificates", doc(v.certFront, "Front") + ' · ' + doc(v.certBack, "Back"), true)+
+      '</div><p class="adm-cell-sub" style="margin:0">View only — ask a manager or admin to change this seller.</p>',
+      null, { readOnly: true });
   }
   function vendorForm(v) {
     var isNew = !v; v = v || { shopName: "", name: "", email: "", phone: "", status: "pending", shopStatus: "unverified" };
@@ -2229,6 +2262,20 @@ window.ADMIN = (function () {
     var isMe = function (v) { return (me.vid && v.visitorId === me.vid) || (me.ip && v.ip === me.ip && v.userAgent === me.ua && v.screen === me.screen) ||
                                      (myKey && me.device && devKey(v.ip, v.device, v.os, v.screen) === myKey); };
     var AREA_CLS = { "Website": "web", "Seller panel": "seller", "Admin panel": "admin" };
+    // Bulk delete (superadmin): tick records, then Delete. Blocked devices can't
+    // be ticked — they're always kept so they stay blocked.
+    var canDel = can("deleteVisitors"), canRmk = can("visitorRemark"), sel = {}, pageIds = [];
+    function selCount() { return all.filter(function (v) { return sel[v.id] && !v.blocked; }).length; }
+    function syncDel() {
+      var n = selCount(), b = $("visDel");
+      if (b) { b.disabled = !n; b.innerHTML = svg("trash") + " Delete" + (n ? " (" + n + ")" : ""); }
+      var head = $("visAll");
+      if (head) {
+        var on = pageIds.filter(function (id) { return sel[id]; }).length;
+        head.checked = !!pageIds.length && on === pageIds.length; head.indeterminate = on > 0 && on < pageIds.length;
+        head.disabled = !pageIds.length;
+      }
+    }
     function draw() {
       var q = vf.q.trim().toLowerCase();
       var list = all.filter(function (v) {
@@ -2240,20 +2287,27 @@ window.ADMIN = (function () {
         // Yesterday: devices whose latest visit was yesterday (IST).
         if (vf.day === "yesterday" && dayKey(v.lastSeen) !== yesterdayKey) return false;
         if (vf.day === "week" && dayKey(v.lastSeen) < weekKey) return false;
-        return !q || [v.ip, v.city, v.region, v.country, v.isp, v.os, v.browser, v.model, v.area, v.page, v.referrer, v.user].join(" ").toLowerCase().indexOf(q) > -1;
+        return !q || [v.ip, v.city, v.region, v.country, v.isp, v.os, v.browser, v.model, v.area, v.page, v.referrer, v.user, v.remark, v.device, v.timezone].join(" ").toLowerCase().indexOf(q) > -1;
       });
       var pages = Math.max(1, Math.ceil(list.length / VISITS_PER_PAGE));
       visPage = Math.min(Math.max(1, visPage), pages);
       var from = (visPage - 1) * VISITS_PER_PAGE, pageList = list.slice(from, from + VISITS_PER_PAGE);
+      pageIds = pageList.filter(function (v) { return !v.blocked; }).map(function (v) { return v.id; });
       $("visBox").innerHTML = list.length ?
-        '<div class="adm-table-wrap"><table class="adm-table adm-vis"><thead><tr><th class="adm-vis-no">#</th><th>Last seen</th><th>IP address</th><th>Location</th><th>Device</th><th>Browser</th><th>Page</th><th class="r"></th></tr></thead><tbody>'+
+        '<div class="adm-table-wrap"><table class="adm-table adm-vis"><thead><tr>'+(canDel ? '<th class="adm-vis-chk"><input type="checkbox" id="visAll" title="Select all on this page" aria-label="Select all on this page"></th>' : '')+'<th class="adm-vis-no">#</th><th>Last seen</th><th>IP address</th><th>Location</th><th>Remark</th><th>Device</th><th>Browser</th><th>Page</th><th class="r"></th></tr></thead><tbody>'+
         pageList.map(function (v, i) {
           var dev = (v.device || "—") + (v.model ? " · " + v.model : "");
-          return '<tr'+(v.blocked ? ' class="is-blocked"' : '')+'>'+
+          return '<tr'+(v.blocked ? ' class="is-blocked"' : sel[v.id] ? ' class="is-sel"' : '')+'>'+
+            (canDel ? '<td class="adm-vis-chk">'+(v.blocked
+              ? '<input type="checkbox" disabled title="Blocked devices are always kept — they can\'t be deleted" aria-label="Blocked device — can\'t be deleted">'
+              : '<input type="checkbox" data-sel="'+esc(v.id)+'"'+(sel[v.id] ? ' checked' : '')+' aria-label="Select this record">')+'</td>' : '')+
             '<td class="adm-vis-no">'+(from + i + 1)+'</td>'+
             '<td>'+fmtDateTime(v.lastSeen)+'<div class="adm-cell-sub"><span class="adm-vis-n">'+v.visits+' visit'+(v.visits === 1 ? '' : 's')+'</span>'+(v.blocked ? ' <span class="adm-vis-blk">Blocked</span>' : '')+(isMe(v) ? ' <span class="adm-vis-me">This device</span>' : '')+'</div></td>'+
             '<td><span class="adm-code">'+esc(v.ip || "Unknown")+'</span>'+(v.isp ? '<div class="adm-cell-sub adm-clip" title="'+esc(v.isp)+'">'+esc(v.isp)+'</div>' : '')+'</td>'+
             '<td><div class="adm-cell-main">'+esc(place(v) || "Unknown")+'</div>'+(v.timezone ? '<div class="adm-cell-sub">'+esc(v.timezone)+'</div>' : '')+'</td>'+
+            '<td class="adm-vis-rmk">'+(v.remark ? '<div class="adm-vis-rmktxt" title="'+esc(v.remark)+'">'+esc(v.remark)+'</div>' : '')+
+              (canRmk ? '<button type="button" class="adm-vis-rmkbtn" data-remark="'+esc(v.id)+'">'+svg(v.remark ? "edit" : "plus", 13)+(v.remark ? ' Edit' : ' Add remark')+'</button>'
+                      : (v.remark ? '' : '<span class="adm-cell-sub">—</span>'))+'</td>'+
             '<td><span class="adm-pill dev-'+esc(String(v.device || "").toLowerCase())+'">'+esc(dev)+'</span><div class="adm-cell-sub">'+esc(v.os || "")+(v.screen ? ' · '+esc(v.screen) : '')+'</div></td>'+
             '<td>'+esc(v.browser || "—")+'<div class="adm-cell-sub">'+esc(v.language || "")+'</div></td>'+
             '<td><span class="adm-area '+(AREA_CLS[v.area] || "web")+'">'+esc(v.area || "Website")+'</span><div class="adm-cell-main adm-clip adm-vis-page" title="'+esc(v.page)+'">'+esc(v.page || "—")+'</div><div class="adm-cell-sub">'+(v.referrer ? 'from '+esc(v.referrer) : 'Direct')+(v.user ? ' · '+esc(v.user) : '')+'</div></td>'+
@@ -2265,6 +2319,7 @@ window.ADMIN = (function () {
         }).join("")+'</tbody></table></div>' + pager(visPage, pages, from + 1, from + pageList.length, list.length)
         : empty(all.length ? "No visitors match" : "No visitors yet", all.length ? "Try a different search or filter." : "Visitors to your website appear here a few seconds after someone opens it.");
       $("visCount").textContent = list.length + " of " + all.length + (s.total > all.length ? " (latest)" : "");
+      syncDel();
     }
     $("admView").innerHTML =
       '<div class="adm-kpis">'+
@@ -2276,7 +2331,7 @@ window.ADMIN = (function () {
       ((s.countries || []).length ? '<div class="adm-vis-top"><span>Top countries</span>'+s.countries.map(function (c) {
         return '<b>'+esc(c.country)+' <em>'+c.visits+'</em></b>'; }).join("")+'</div>' : '')+
       '<div class="adm-toolbar">'+
-        '<label class="adm-search">'+svg("search")+'<input id="vfQ" type="search" placeholder="Search IP, city, user, browser…" value="'+esc(vf.q)+'"></label>'+
+        '<label class="adm-search">'+svg("search")+'<input id="vfQ" type="search" placeholder="Search IP, city, user, remark…" value="'+esc(vf.q)+'"></label>'+
         '<select id="vfDay" aria-label="Date"><option value="">All dates</option><option value="today"'+(vf.day === "today" ? " selected" : "")+'>Today</option><option value="yesterday"'+(vf.day === "yesterday" ? " selected" : "")+'>Yesterday</option><option value="week"'+(vf.day === "week" ? " selected" : "")+'>Last 7 days</option></select>'+
         '<select id="vfDev" aria-label="Device"><option value="">All devices</option>'+["Mobile", "Desktop", "Tablet"].map(function (d) {
           return '<option'+(vf.device === d ? " selected" : "")+'>'+d+'</option>'; }).join("")+'</select>'+
@@ -2285,7 +2340,7 @@ window.ADMIN = (function () {
         '<select id="vfSt" aria-label="Status"><option value="">All status</option><option value="active"'+(vf.status === "active" ? " selected" : "")+'>Allowed</option><option value="blocked"'+(vf.status === "blocked" ? " selected" : "")+'>Blocked</option></select>'+
         '<span class="adm-count" id="visCount"></span>'+
         '<button class="btn adm-btn btn-ghost" type="button" id="visRefresh">'+svg("refresh")+' Refresh</button>'+
-        (role() === "superadmin" && all.length ? '<button class="btn adm-btn btn-ghost adm-danger-btn" type="button" id="visClear">'+svg("trash")+' Clear all</button>' : '')+
+        (canDel && all.length ? '<button class="btn adm-btn btn-ghost adm-danger-btn" type="button" id="visDel" disabled title="Tick the records to delete">'+svg("trash")+' Delete</button>' : '')+
       '</div>'+
       '<section class="adm-card adm-flush" id="visBox"></section>';
     draw();
@@ -2295,16 +2350,46 @@ window.ADMIN = (function () {
     $("vfSt").onchange = function () { vf.status = this.value; visPage = 1; draw(); };
     $("vfArea").onchange = function () { vf.area = this.value; visPage = 1; draw(); };
     $("visRefresh").onclick = function () { route(); };
-    if ($("visClear")) $("visClear").onclick = async function () {
-      if (!(await confirmDialog({ title: "Clear the visitor log?", confirmLabel: "Clear all",
-        message: "All <b>" + s.total + "</b> logged device" + (s.total === 1 ? "" : "s") + " will be deleted from the Visitors sheet. This can't be undone.",
-        detail: s.blocked ? "<b>" + s.blocked + "</b> blocked device" + (s.blocked === 1 ? " is" : "s are") + " in the log — clearing it unblocks " + (s.blocked === 1 ? "it" : "them") + "." : "" }))) return;
-      var r = await api("clearVisitors"); if (!r.ok) { toast(r.error, true); return; }
-      toast("Visitor log cleared"); route();
+    if ($("visDel")) $("visDel").onclick = async function () {
+      var pick = all.filter(function (v) { return sel[v.id] && !v.blocked; });
+      if (!pick.length) { toast("Tick the records you want to delete.", true); return; }
+      if (!(await confirmDialog({ title: "Delete " + pick.length + " record" + (pick.length === 1 ? "" : "s") + "?", confirmLabel: "Delete",
+        message: "<b>" + pick.length + "</b> selected device record" + (pick.length === 1 ? "" : "s") + " will be permanently deleted from the Visitors log. This can't be undone.",
+        detail: "Blocked devices are never deleted — they're always kept so they stay blocked." }))) return;
+      var btn = this; btn.disabled = true; btn.innerHTML = '<span class="spinner sm"></span> Deleting…';
+      var ids = []; pick.forEach(function (v) { (v.ids && v.ids.length ? v.ids : [v.id]).forEach(function (id) { ids.push(id); }); });
+      var r = await api("deleteVisitors", { ids: ids });
+      if (!r.ok) { toast(r.error, true); syncDel(); return; }
+      toast(r.deleted + " record" + (r.deleted === 1 ? "" : "s") + " deleted" + (r.keptBlocked ? " · " + r.keptBlocked + " blocked kept" : ""));
+      route();
     };
+    $("visBox").addEventListener("change", function (e) {
+      var c = e.target;
+      if (c.id === "visAll") { pageIds.forEach(function (id) { if (c.checked) sel[id] = 1; else delete sel[id]; }); draw(); return; }
+      if (c.dataset && c.dataset.sel) {
+        if (c.checked) sel[c.dataset.sel] = 1; else delete sel[c.dataset.sel];
+        var tr = c.closest("tr"); if (tr) tr.classList.toggle("is-sel", c.checked);
+        syncDel();
+      }
+    });
     $("visBox").addEventListener("click", async function (e) {
       var b = e.target.closest("button"); if (!b) return;
       if (b.dataset.opage) { if (!b.disabled) { visPage = Number(b.dataset.opage) || 1; draw(); $("visBox").scrollIntoView({ behavior: "smooth", block: "start" }); } return; }
+      if (b.dataset.remark) {
+        var rv = all.filter(function (x) { return String(x.id) === b.dataset.remark; })[0]; if (!rv) return;
+        modal(rv.remark ? "Edit remark" : "Add remark",
+          '<div class="adm-cf-dev" style="margin-bottom:12px"><span class="adm-pill dev-'+esc(String(rv.device || "").toLowerCase())+'">'+esc((rv.device || "Device") + (rv.model ? " · " + rv.model : ""))+'</span>'+
+            '<div><span class="adm-code">'+esc(rv.ip || "Unknown IP")+'</span>'+(place(rv) ? ' · '+esc(place(rv)) : '')+'</div></div>'+
+          f("vRmk", 'Remark <span class="opt">(up to 300 characters · leave blank to remove)</span>',
+            '<textarea id="vRmk" rows="3" maxlength="300" placeholder="e.g. Our office laptop · Suspicious sign-ups · Known customer">'+esc(rv.remark || "")+'</textarea>'),
+          async function () {
+            var r = await api("visitorRemark", { id: rv.id, remark: $("vRmk").value });
+            if (!r.ok) return r.error;
+            rv.remark = r.remark || "";
+            toast(rv.remark ? "Remark saved" : "Remark removed"); draw();
+          });
+        return;
+      }
       if (b.dataset.block || b.dataset.unblock) {
         var t = all.filter(function (x) { return String(x.id) === (b.dataset.block || b.dataset.unblock); })[0]; if (!t) return;
         var on = !!b.dataset.block;
@@ -2326,7 +2411,7 @@ window.ADMIN = (function () {
         '<div class="adm-kvs">'+row("Status", v.blocked ? "Blocked" + (v.blockedAt ? " since " + fmtDateTimeInline(v.blockedAt) : "") : "Allowed")+row("Last seen", fmtDateTimeInline(v.lastSeen))+row("First seen", fmtDateTimeInline(v.createdAt))+row("Visits", String(v.visits))+row("IP address", v.ip)+row("Location", place(v))+row("ISP / network", v.isp)+
           row("Time zone", v.timezone)+row("Device", (v.device || "") + (v.model ? " · " + v.model : ""))+row("Operating system", v.os)+row("Browser", v.browser)+
           row("Screen", v.screen)+row("Language", v.language)+row("Area", v.area)+row("Last page", v.page)+row("Came from", v.referrer || "Direct")+row("Signed in as", v.user || "Guest")+
-          row("Visitor ID", v.visitorId)+'</div>'+
+          row("Visitor ID", v.visitorId)+row("Remark", v.remark)+'</div>'+
         '<div class="adm-kv adm-kv-ua"><span>User agent</span><code>'+esc(v.userAgent || "—")+'</code></div>',
         null, { readOnly: true });
     });

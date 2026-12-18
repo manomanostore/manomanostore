@@ -121,7 +121,7 @@ var SHEETS = {
   bank_accounts: { name: "bank_accounts", headers: ["id","seller_id","cash_on","bank_on","bank_name","bank_acc_name","bank_acc_no","ifsc","usdt_on","usdt_link","usdt_address","createdAt","updatedAt"],
                    textCols: ["bank_acc_no","ifsc"] },
   // One row per device that opened the shop, seller panel or admin panel.
-  visitors:     { name: "Visitors",     headers: ["id","visitor_id","area","ip","country","region","city","isp","timezone","device","model","os","browser","screen","language","page","referrer","user","user_agent","createdAt","lastSeen","visits","blocked","blockedAt"],
+  visitors:     { name: "Visitors",     headers: ["id","visitor_id","area","ip","country","region","city","isp","timezone","device","model","os","browser","screen","language","page","referrer","user","user_agent","createdAt","lastSeen","visits","blocked","blockedAt","remark"],
                   textCols: ["visitor_id","ip","createdAt","lastSeen"] }
 };
 // Users (admin) columns: 0 id | 1 username | 2 name | 3 passwordHash | 4 role | 5 status | 6 createdAt | 7 updatedAt | 8 lastLoginAt | 9 tokenHash | 10 tokenExpires
@@ -132,7 +132,7 @@ var ADMIN_ROLES = ["superadmin", "manager", "staff"];
 // What each role may call. Blank/legacy role is treated as superadmin.
 var PERMS = {
   stats: ADMIN_ROLES, listOrders: ADMIN_ROLES, updateOrder: ADMIN_ROLES,
-  listCatalog: ADMIN_ROLES, saveProduct: ADMIN_ROLES, changePassword: ADMIN_ROLES,
+  listCatalog: ADMIN_ROLES, saveProduct: ["superadmin", "manager"], changePassword: ADMIN_ROLES,   // staff only view products
   deleteProduct: ["superadmin", "manager"], saveCategory: ["superadmin", "manager"],
   deleteCategory: ["superadmin", "manager"], saveVendor: ADMIN_ROLES,
   deleteVendor: ["superadmin", "manager"], importCatalog: ["superadmin", "manager"],
@@ -141,7 +141,8 @@ var PERMS = {
   listAdmins: ["superadmin"], saveAdmin: ["superadmin"], deleteAdmin: ["superadmin"],
   chatList: ADMIN_ROLES, chatThread: ADMIN_ROLES, chatSend: ADMIN_ROLES, chatDelete: ["superadmin"], chatClear: ["superadmin"], chatForward: ADMIN_ROLES, chatEdit: ADMIN_ROLES, chatImage: ADMIN_ROLES,
   sellerShop: ADMIN_ROLES, placeOrder: ADMIN_ROLES, editOrder: ADMIN_ROLES, deleteOrder: ADMIN_ROLES,
-  listVisitors: ["superadmin", "manager"], visitorBadge: ["superadmin", "manager"], blockVisitor: ["superadmin", "manager"], clearVisitors: ["superadmin"]
+  listVisitors: ["superadmin", "manager"], visitorBadge: ["superadmin", "manager"], blockVisitor: ["superadmin", "manager"], deleteVisitors: ["superadmin"],
+  visitorRemark: ["superadmin", "manager"]
 };
 
 /* ----------------------------- HTTP handlers ----------------------------- */
@@ -303,6 +304,9 @@ function logVisit(b) {
       var keep = hits[0], old = data[keep - 1], visits = 1, cB = col("blocked"), wasBlocked = false;
       hits.forEach(function (n) { visits += Number(data[n - 1][col("visits")]) || 1; if (truthy(data[n - 1][cB])) wasBlocked = true; });
       rec.id = old[col("id")]; rec.createdAt = old[cC] || rec.lastSeen; rec.visits = visits;
+      // The admin's remark survives merging (first non-empty one of this device's rows).
+      var cR = col("remark");
+      if (cR > -1) hits.forEach(function (n) { if (!rec.remark && String(data[n - 1][cR] || "").trim()) rec.remark = data[n - 1][cR]; });
       // Every browser this device has used, the current one first.
       rec.browser = hits.reduce(function (b, n) { return mergeBrowsers(b, data[n - 1][cBr]); }, rec.browser);
       if (wasBlocked && !truthy(old[cB])) { rec.blocked = "1"; rec.blockedAt = istNow(); }
@@ -344,7 +348,8 @@ function groupVisitors(rows) {
   rows.slice().sort(function (a, b) { return seen(b) - seen(a); }).forEach(function (r) {
     var vid = String(r.visitor_id || ""), key = deviceKey(r.ip, r.device, r.os, r.screen);
     var g = (vid && byId[vid]) || (key && byKey[key]);
-    if (!g) { g = { row: r, ids: [], visits: 0, createdAt: r.createdAt, browser: "", blocked: false, blockedAt: "" }; groups.push(g); }
+    if (!g) { g = { row: r, ids: [], visits: 0, createdAt: r.createdAt, browser: "", blocked: false, blockedAt: "", remark: "" }; groups.push(g); }
+    if (!g.remark && String(r.remark || "").trim()) g.remark = String(r.remark);
     g.ids.push(r.id); g.visits += Number(r.visits) || 1; g.browser = mergeBrowsers(g.browser, r.browser);
     if (r.createdAt && (!ms(g.createdAt) || ms(r.createdAt) < ms(g.createdAt))) g.createdAt = r.createdAt;
     if (truthy(r.blocked)) { g.blocked = true; g.blockedAt = g.blockedAt || r.blockedAt; }
@@ -447,7 +452,7 @@ function listVisitors() {
              isp: r.isp, timezone: r.timezone, device: r.device, model: r.model, os: r.os, browser: g.browser, screen: r.screen,
              language: r.language, page: r.page, referrer: r.referrer, user: r.user, userAgent: r.user_agent,
              createdAt: iso(g.createdAt), lastSeen: iso(r.lastSeen || r.createdAt), visits: g.visits,
-             blocked: g.blocked, blockedAt: iso(g.blockedAt) };
+             blocked: g.blocked, blockedAt: iso(g.blockedAt), remark: String(g.remark || "").replace(/^'/, "") };
   }).sort(function (a, b) { return ms(b.lastSeen) - ms(a.lastSeen); }).slice(0, 2000);
   return { visitors: list, stats: { total: groups.length, visits: visits, today: nToday, week: nWeek, newToday: nNew, blocked: nBlocked,
            devices: devices, countries: top } };
@@ -463,13 +468,35 @@ function visitorBadge() {
   return { today: count };
 }
 
-// Superadmin: delete every logged device (keeps the header row).
-function clearVisitors() {
-  var sh = sheet("visitors"), n = sh.getLastRow() - 1;
-  if (n > 0) sh.deleteRows(2, n);
+// Superadmin: delete the chosen devices (each with all of its rows). A BLOCKED
+// device is never deleted — it stays in the log so it remains blocked.
+function deleteVisitors(p) {
+  var want = {};
+  (Array.isArray(p.ids) ? p.ids : []).slice(0, 5000).forEach(function (id) { if (id !== "" && id != null) want[String(id)] = 1; });
+  if (!Object.keys(want).length) return { ok: false, error: "Select the records to delete." };
+  visitorHeaders(sheet("visitors"));
+  var del = {}, kept = 0, n = 0;
+  groupVisitors(readRows("visitors")).forEach(function (g) {
+    if (!g.ids.some(function (id) { return want[String(id)]; })) return;
+    if (g.blocked) { kept++; return; }
+    n++; g.ids.forEach(function (id) { del[String(id)] = 1; });
+  });
+  var rows = Object.keys(del).length ? deleteRowsWhere("visitors", function (r, hdr) { return del[String(r[hdr.indexOf("id")])] === 1; }) : 0;
+  return { deleted: n, rows: rows, keptBlocked: kept };
+}
+
+// Admin's note on a device ("" clears it), saved on every row of that device.
+function visitorRemark(p) {
+  var t = String(p.remark == null ? "" : p.remark).replace(/[\u0000-\u0009\u000b-\u001f]+/g, " ").trim().slice(0, 300);
+  if (/^[=+\-@]/.test(t)) t = "'" + t;
+  var sh = sheet("visitors"), hdr = visitorHeaders(sh), data = sh.getDataRange().getValues();
+  var cId = hdr.indexOf("id"), cR = hdr.indexOf("remark"), g = null;
+  groupVisitors(readRows("visitors")).forEach(function (x) { if (!g && x.ids.some(function (id) { return String(id) === String(p.id); })) g = x; });
+  if (!g) return { ok: false, error: "Visitor not found — refresh and try again." };
+  var ids = {}; g.ids.forEach(function (id) { ids[String(id)] = 1; });
+  for (var i = 1; i < data.length; i++) if (ids[String(data[i][cId])]) sh.getRange(i + 1, cR + 1).setNumberFormat("@").setValue(t);
   dropRowsCache();
-  CacheService.getScriptCache().remove("visit_blocked");
-  return { cleared: Math.max(n, 0) };
+  return { remark: t.replace(/^'/, "") };
 }
 
 /* ------------------------------ Sellers ---------------------------------- */
@@ -1452,7 +1479,7 @@ function staffDirectory() {
 }
 
 // Add or edit a seller from the admin panel.
-//  - Staff: may edit only their own sellers; a seller they ADD is tied to their
+//  - Staff: view only — they can't edit a seller; a seller they ADD is tied to their
 //    staff code (invite + staff_code), so it shows up in their lists.
 //  - superadmin/manager: any seller.
 //  - passwordHash (optional) is hashed in the browser like the sign-in page
@@ -1461,6 +1488,8 @@ function staffDirectory() {
 function adminSaveVendor(p, meData) {
   var staff = adminRole(meData) === "staff";
   var myCode = String(meData[A.staffCode] || "").trim().toUpperCase();
+  // Staff only VIEW existing sellers (they can still add a new one under their code).
+  if (p.id && staff) return { ok: false, error: "Staff can view sellers but can't edit them. Ask a manager or admin." };
   if (p.id) { var deny = ownsSellerCheck(p.id, meData); if (deny) return deny; }
   else if (staff && !myCode) return { ok: false, error: "Your account has no staff code yet. Ask an admin to run initSheets." };
 
@@ -2395,8 +2424,7 @@ function adminCall(b) {
       saveBanner:      function () { return saveBannerRec(p); },        // uploads first, then a short lock
       deleteBanner:    function () { return withLock(function () { return deleteBannerRec(p.id, p.matchUrl); }); },
       saveProduct:     function () {
-                         // Staff may edit existing products but not add new ones.
-                         if (!p.id && adminRole(me.data) === "staff") return { ok: false, error: "Only a manager or admin can add new products." };
+                         // Staff can't add or edit products (PERMS) — they only view the catalog.
                          return saveProductRec(p); },                     // uploads first, then a short lock
       deleteProduct:   function () { return withLock(function () { return deleteProductRec(p.id); }); },
       saveCategory:    function () { return saveCategoryRec(p); },      // uploads first, then a short lock
@@ -2424,7 +2452,8 @@ function adminCall(b) {
       listVisitors:    function () { return listVisitors(); },
       visitorBadge:    function () { return visitorBadge(); },
       blockVisitor:    function () { return withLock(function () { return blockVisitor(p, me.data); }); },
-      clearVisitors:   function () { return withLock(clearVisitors); },
+      deleteVisitors:  function () { return withLock(function () { return deleteVisitors(p); }); },
+      visitorRemark:   function () { return withLock(function () { return visitorRemark(p); }); },
       importCatalog:   function () { return withLock(function () {
                            if (readRows("products").length && !p.overwrite) return { ok: false, error: "The Products tab already has data." };
                            var r = importCatalog(p.data || {}); return { ok: true, imported: r }; }); }
@@ -2706,14 +2735,15 @@ function deleteSellerRec(id) {
 // own cell formats). When the matches are scattered over many runs, the tab is
 // rewritten once instead — values AND number formats move up together — which
 // is far faster than hundreds of single-row deletes. Call inside withLock.
+// `col` may instead be a function(rowValues, headers) → true to delete that row.
 function deleteRowsWhere(key, col, value) {
   var sh = sheet(key), last = sh.getLastRow(), width = sh.getLastColumn();
   if (last < 2 || width < 1) return 0;
-  var hdr = sheetHeaders(key), c = hdr.indexOf(col);
+  var hdr = sheetHeaders(key), pred = typeof col === "function" ? col : null, c = pred ? 0 : hdr.indexOf(col);
   if (c < 0) return 0;
   var rng = sh.getRange(2, 1, last - 1, width), vals = rng.getValues(), hit = [], runs = 0;
   for (var i = 0; i < vals.length; i++) {
-    var m = String(vals[i][c]) === String(value) && vals[i][c] !== "";
+    var m = pred ? !!pred(vals[i], hdr) : String(vals[i][c]) === String(value) && vals[i][c] !== "";
     hit.push(m);
     if (m && (i === 0 || !hit[i - 1])) runs++;
   }
