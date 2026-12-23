@@ -429,10 +429,15 @@ window.ADMIN = (function () {
     _txTimer = setInterval(poll, 15000);
   }
 
+  var _lastRoute = "";
   function route() {
     if (!session) return;
     var r = (location.hash || "#dashboard").slice(1);
     if (!canRoute(r)) r = "dashboard";
+    // Opening the Visitors page shows today's devices first (a reload on the
+    // page itself, e.g. after a delete, keeps the date the admin picked).
+    if (r === "visitors" && _lastRoute !== "visitors") { vf.day = "today"; visPage = 1; }
+    _lastRoute = r;
     document.body.classList.remove("adm-nav-open");
     if ($("admFab")) $("admFab").hidden = r === "chat";
     // Leaving a view (nav click, Back button) closes any open dialog.
@@ -2244,7 +2249,7 @@ window.ADMIN = (function () {
 
   /* ------------------------------- visitors ------------------------------- */
   // Storefront visitors logged by the website — one row per device, updated on each new visit.
-  var vf = { q: "", device: "", day: "", status: "", area: "", country: "" }, visPage = 1, VISITS_PER_PAGE = 10;
+  var vf = { q: "", device: "", day: "today", status: "", area: "", country: "" }, visPage = 1, VISITS_PER_PAGE = 10;
   async function viewVisitors() {
     var res = await api("listVisitors");
     if (!res.ok) throw new Error(res.error);
