@@ -121,8 +121,8 @@ var SHEETS = {
   bank_accounts: { name: "bank_accounts", headers: ["id","seller_id","cash_on","bank_on","bank_name","bank_acc_name","bank_acc_no","ifsc","usdt_on","usdt_link","usdt_address","createdAt","updatedAt"],
                    textCols: ["bank_acc_no","ifsc"] },
   // One row per device that opened the shop, seller panel or admin panel.
-  visitors:     { name: "Visitors",     headers: ["id","visitor_id","area","ip","country","region","city","isp","timezone","device","model","os","browser","screen","language","page","referrer","user","user_agent","createdAt","lastSeen","visits","blocked","blockedAt","remark"],
-                  textCols: ["visitor_id","ip","createdAt","lastSeen"] }
+  visitors:     { name: "Visitors",     headers: ["id","visitor_id","area","ip","country","region","city","isp","timezone","device","model","os","browser","screen","language","page","referrer","user","user_agent","createdAt","lastSeen","visits","blocked","blockedAt","remark","fingerprint"],
+                  textCols: ["visitor_id","ip","createdAt","lastSeen","fingerprint"] }
 };
 // Users (admin) columns: 0 id | 1 username | 2 name | 3 passwordHash | 4 role | 5 status | 6 createdAt | 7 updatedAt | 8 lastLoginAt | 9 tokenHash | 10 tokenExpires
 var A = { id:0, user:1, name:2, hash:3, role:4, status:5, created:6, updated:7, lastLogin:8, tokenHash:9, tokenExp:10, staffCode:11 };
@@ -239,8 +239,10 @@ function dropCatalogCache() { try { CacheService.getScriptCache().remove("catalo
 // come from the visitor's browser, since Apps Script can't see the caller's IP).
 // The sheet keeps ONE row per device, newest (last seen) at the top: a returning
 // device updates its row (latest IP/page/etc., lastSeen, visits + 1) instead of
-// adding a new one. A device is matched by its visitor id, or — if the browser's
-// storage was cleared — by the same IP + user agent + screen. Older duplicate
+// adding a new one. A device is matched by its visitor id, by its device
+// fingerprint (js/visit.js — the same in every browser and on every network,
+// checked together with the country), or by the same IP + user agent + screen
+// / IP + device + OS + screen. Older duplicate
 // rows of that device are merged into it. Values are trimmed, length-capped and
 // defused so a crafted request can't put a formula into the sheet, and one
 // visitor id is counted at most once every 10 minutes, which limits flooding.
@@ -260,9 +262,11 @@ function logVisit(b) {
     timezone: clean(v.timezone, 60), device: clean(v.device, 20), model: clean(v.model, 60), os: clean(v.os, 40),
     browser: clean(v.browser, 40), screen: clean(v.screen, 30), language: clean(v.language, 20),
     page: clean(v.page, 200), referrer: clean(v.referrer, 200), user: clean(v.user, 80),
-    user_agent: clean(v.userAgent, 400), lastSeen: istNow()
+    user_agent: clean(v.userAgent, 400), fingerprint: /^fp[0-9a-z]{1,20}$/.test(String(v.fingerprint || "")) ? String(v.fingerprint) : "",
+    lastSeen: istNow()
   };
-  var blocked = isVisitorBlocked(vid, rec.ip, rec.user_agent, rec.screen, rec.device, rec.os);
+  var fk = fpKey(rec.fingerprint, rec.country);
+  var blocked = isVisitorBlocked(vid, rec.ip, rec.user_agent, rec.screen, rec.device, rec.os, fk);
   if (b.check) return { ok: true, blocked: blocked };
   // Throttle per visitor id + area + signed-in user, so moving from the shop to
   // the admin/seller panel (or signing in) still updates the row.
@@ -276,6 +280,7 @@ function logVisit(b) {
     var col = function (name) { return hdr.indexOf(name); };
     var cV = col("visitor_id"), cIp = col("ip"), cUa = col("user_agent"), cSc = col("screen"), cL = col("lastSeen"), cC = col("createdAt");
     var cD = col("device"), cOs = col("os"), cBr = col("browser"), key = deviceKey(rec.ip, rec.device, rec.os, rec.screen);
+    var cFp = col("fingerprint"), cCo = col("country");
     // Older rows from before "lastSeen" existed: use their first-seen time so the sort below is right.
     var fill = false;
     for (var f = 1; f < data.length; f++) if (data[f][cL] === "" && data[f][cC] !== "") { data[f][cL] = data[f][cC]; fill = true; }
@@ -287,7 +292,8 @@ function logVisit(b) {
       // Same device in any browser (Chrome + Safari on one Mac = one row).
       var sameDevice = (rec.ip && rec.user_agent && String(r[cIp]) === rec.ip &&
                         String(r[cUa]) === rec.user_agent && String(r[cSc]) === rec.screen) ||
-                       (key && deviceKey(r[cIp], r[cD], r[cOs], r[cSc]) === key);
+                       (key && deviceKey(r[cIp], r[cD], r[cOs], r[cSc]) === key) ||
+                       (fk && cFp > -1 && fpKey(r[cFp], r[cCo]) === fk);   // another browser / network
       if (sameId || sameDevice) hits.push(i + 1);
     }
     var out;
@@ -331,6 +337,13 @@ function deviceKey(ip, device, os, screen) {
   ip = String(ip || "").trim(); if (!ip) return "";
   return [ip, String(device || "").trim(), String(os || "").trim().split(" ")[0], String(screen || "").trim().split(" ")[0]].join("|");
 }
+// Device fingerprint + country: the same phone/computer in any browser, on any
+// network (mobile IPs change all the time). The country keeps two identical
+// phone models in different countries apart. Blank without both.
+function fpKey(fp, country) {
+  fp = String(fp || "").trim(); country = String(country || "").trim().toLowerCase();
+  return fp && country ? fp + "|" + country : "";
+}
 // "Chrome 158, Safari 26": `first` stays in front, `more` adds browsers not listed yet.
 function mergeBrowsers(first, more) {
   var fam = function (b) { return String(b).replace(/\s+[\d.]+$/, ""); }, out = [];
@@ -344,16 +357,16 @@ function mergeBrowsers(first, more) {
 function groupVisitors(rows) {
   var ms = function (x) { var d = x instanceof Date ? x : new Date(x); return isNaN(d) ? 0 : d.getTime(); };
   var seen = function (r) { return ms(r.lastSeen || r.createdAt); };
-  var groups = [], byId = {}, byKey = {};
+  var groups = [], byId = {}, byKey = {}, byFp = {};
   rows.slice().sort(function (a, b) { return seen(b) - seen(a); }).forEach(function (r) {
-    var vid = String(r.visitor_id || ""), key = deviceKey(r.ip, r.device, r.os, r.screen);
-    var g = (vid && byId[vid]) || (key && byKey[key]);
+    var vid = String(r.visitor_id || ""), key = deviceKey(r.ip, r.device, r.os, r.screen), fk = fpKey(r.fingerprint, r.country);
+    var g = (vid && byId[vid]) || (key && byKey[key]) || (fk && byFp[fk]);
     if (!g) { g = { row: r, ids: [], visits: 0, createdAt: r.createdAt, browser: "", blocked: false, blockedAt: "", remark: "" }; groups.push(g); }
     if (!g.remark && String(r.remark || "").trim()) g.remark = String(r.remark);
     g.ids.push(r.id); g.visits += Number(r.visits) || 1; g.browser = mergeBrowsers(g.browser, r.browser);
     if (r.createdAt && (!ms(g.createdAt) || ms(r.createdAt) < ms(g.createdAt))) g.createdAt = r.createdAt;
     if (truthy(r.blocked)) { g.blocked = true; g.blockedAt = g.blockedAt || r.blockedAt; }
-    if (vid) byId[vid] = g; if (key) byKey[key] = g;
+    if (vid) byId[vid] = g; if (key) byKey[key] = g; if (fk) byFp[fk] = g;
   });
   return groups;
 }
@@ -374,19 +387,20 @@ function sortVisitors(sh, hdr) {
 function blockedVisitors() {
   var cache = CacheService.getScriptCache(), hit = cache.get("visit_blocked");
   if (hit) return JSON.parse(hit);
-  var set = { ids: {}, fps: {}, keys: {} };
+  var set = { ids: {}, fps: {}, keys: {}, fpk: {} };
   readRows("visitors").forEach(function (r) {
     if (!truthy(r.blocked)) return;
     if (r.visitor_id) set.ids[String(r.visitor_id)] = 1;
     var k = deviceKey(r.ip, r.device, r.os, r.screen); if (k) set.keys[k] = 1;
+    var f = fpKey(r.fingerprint, r.country); if (f) set.fpk[f] = 1;
     if (r.ip && r.user_agent) set.fps[[r.ip, r.user_agent, r.screen].join("|")] = 1;
   });
   try { cache.put("visit_blocked", JSON.stringify(set), 300); } catch (e) {}
   return set;
 }
-function isVisitorBlocked(vid, ip, ua, screen, device, os) {
+function isVisitorBlocked(vid, ip, ua, screen, device, os, fk) {
   var set = blockedVisitors(), k = device ? deviceKey(ip, device, os, screen) : "";
-  return !!(set.ids[vid] || (ip && ua && set.fps[[ip, ua, screen].join("|")]) || (k && set.keys && set.keys[k]));
+  return !!(set.ids[vid] || (ip && ua && set.fps[[ip, ua, screen].join("|")]) || (k && set.keys && set.keys[k]) || (fk && set.fpk && set.fpk[fk]));
 }
 
 // Admin: block / unblock one device (row id). A blocked device sees an
@@ -399,15 +413,17 @@ function blockVisitor(p, meData) {
   // Never let an admin block the device they're using (they'd lock themselves out).
   var me = p.self || {}, r = data[row - 1], col = function (n) { return r[hdr.indexOf(n)]; };
   var key = deviceKey(col("ip"), col("device"), col("os"), col("screen")), vid = String(col("visitor_id") || "");
+  var fk = fpKey(col("fingerprint"), col("country")), myFk = fpKey(me.fp, me.country);
   var myKey = me.device ? deviceKey(me.ip, me.device, me.os, me.screen) : "";
-  if (p.blocked && ((me.vid && String(col("visitor_id")) === String(me.vid)) || (myKey && myKey === key) ||
+  if (p.blocked && ((me.vid && String(col("visitor_id")) === String(me.vid)) || (myKey && myKey === key) || (myFk && myFk === fk) ||
       (me.ip && me.ua && String(col("ip")) === String(me.ip) && String(col("user_agent")) === String(me.ua) && String(col("screen")) === String(me.screen))))
     return { ok: false, error: "That's the device you're using now — you can't block yourself." };
   var on = !!p.blocked, at = on ? istNow() : "", cB = hdr.indexOf("blocked") + 1, cBa = hdr.indexOf("blockedAt") + 1;
   // Every row of this device (older duplicates from other browsers too).
   var c = function (i, n) { return data[i][hdr.indexOf(n)]; };
   for (var j = 1; j < data.length; j++) {
-    if (j !== row - 1 && !((vid && String(c(j, "visitor_id")) === vid) || (key && deviceKey(c(j, "ip"), c(j, "device"), c(j, "os"), c(j, "screen")) === key))) continue;
+    if (j !== row - 1 && !((vid && String(c(j, "visitor_id")) === vid) || (key && deviceKey(c(j, "ip"), c(j, "device"), c(j, "os"), c(j, "screen")) === key) ||
+                           (fk && fpKey(c(j, "fingerprint"), c(j, "country")) === fk))) continue;
     sh.getRange(j + 1, cB).setValue(on ? "1" : "");
     sh.getRange(j + 1, cBa).setNumberFormat("@").setValue(at);
   }
@@ -450,7 +466,7 @@ function listVisitors() {
     var r = g.row;
     return { id: r.id, ids: g.ids, visitorId: String(r.visitor_id || ""), area: String(r.area || "Website"), ip: String(r.ip || ""), country: r.country, region: r.region, city: r.city,
              isp: r.isp, timezone: r.timezone, device: r.device, model: r.model, os: r.os, browser: g.browser, screen: r.screen,
-             language: r.language, page: r.page, referrer: r.referrer, user: r.user, userAgent: r.user_agent,
+             language: r.language, page: r.page, referrer: r.referrer, user: r.user, userAgent: r.user_agent, fingerprint: String(r.fingerprint || ""),
              createdAt: iso(g.createdAt), lastSeen: iso(r.lastSeen || r.createdAt), visits: g.visits,
              blocked: g.blocked, blockedAt: iso(g.blockedAt), remark: String(g.remark || "").replace(/^'/, "") };
   }).sort(function (a, b) { return ms(b.lastSeen) - ms(a.lastSeen); }).slice(0, 2000);

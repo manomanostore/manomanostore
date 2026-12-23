@@ -2244,7 +2244,7 @@ window.ADMIN = (function () {
 
   /* ------------------------------- visitors ------------------------------- */
   // Storefront visitors logged by the website — one row per device, updated on each new visit.
-  var vf = { q: "", device: "", day: "", status: "", area: "" }, visPage = 1, VISITS_PER_PAGE = 10;
+  var vf = { q: "", device: "", day: "", status: "", area: "", country: "" }, visPage = 1, VISITS_PER_PAGE = 10;
   async function viewVisitors() {
     var res = await api("listVisitors");
     if (!res.ok) throw new Error(res.error);
@@ -2262,7 +2262,15 @@ window.ADMIN = (function () {
     var devKey = function (ip, dev, os, sc) { return ip ? [ip, dev || "", String(os || "").split(" ")[0], String(sc || "").split(" ")[0]].join("|") : ""; };
     var myKey = devKey(me.ip, me.device, me.os, me.screen);
     var isMe = function (v) { return (me.vid && v.visitorId === me.vid) || (me.ip && v.ip === me.ip && v.userAgent === me.ua && v.screen === me.screen) ||
+                                     (me.fp && me.country && v.fingerprint === me.fp && String(v.country || "").toLowerCase() === me.country.toLowerCase()) ||
                                      (myKey && me.device && devKey(v.ip, v.device, v.os, v.screen) === myKey); };
+    // Country filter: every country in the log, most devices first ("Unknown" = no location).
+    var countryOf = function (v) { return String(v.country || "").trim() || "Unknown"; };
+    var byCountry = {};
+    all.forEach(function (v) { var c = countryOf(v); byCountry[c] = (byCountry[c] || 0) + 1; });
+    var countryList = Object.keys(byCountry).sort(function (a, b) {
+      return (a === "Unknown") - (b === "Unknown") || byCountry[b] - byCountry[a] || a.localeCompare(b); });
+    if (vf.country && !byCountry[vf.country]) vf.country = "";
     var AREA_CLS = { "Website": "web", "Seller panel": "seller", "Admin panel": "admin" };
     // Bulk delete (superadmin): tick records, then Delete. Blocked devices can't
     // be ticked — they're always kept so they stay blocked.
@@ -2285,6 +2293,7 @@ window.ADMIN = (function () {
         if (vf.status === "blocked" && !v.blocked) return false;
         if (vf.status === "active" && v.blocked) return false;
         if (vf.area && v.area !== vf.area) return false;
+        if (vf.country && countryOf(v) !== vf.country) return false;
         if (vf.day === "today" && dayKey(v.lastSeen) !== todayKey) return false;
         // Yesterday: devices whose latest visit was yesterday (IST).
         if (vf.day === "yesterday" && dayKey(v.lastSeen) !== yesterdayKey) return false;
@@ -2340,8 +2349,9 @@ window.ADMIN = (function () {
         '<select id="vfArea" aria-label="Area"><option value="">All areas</option>'+["Website", "Seller panel", "Admin panel"].map(function (a) {
           return '<option'+(vf.area === a ? " selected" : "")+'>'+a+'</option>'; }).join("")+'</select>'+
         '<select id="vfSt" aria-label="Status"><option value="">All status</option><option value="active"'+(vf.status === "active" ? " selected" : "")+'>Allowed</option><option value="blocked"'+(vf.status === "blocked" ? " selected" : "")+'>Blocked</option></select>'+
+        '<select id="vfCountry" aria-label="Country"><option value="">All countries</option>'+countryList.map(function (c) {
+          return '<option value="'+esc(c)+'"'+(vf.country === c ? " selected" : "")+'>'+esc(c)+' ('+byCountry[c]+')</option>'; }).join("")+'</select>'+
         '<span class="adm-count" id="visCount"></span>'+
-        '<button class="btn adm-btn btn-ghost" type="button" id="visRefresh">'+svg("refresh")+' Refresh</button>'+
         (canDel && all.length ? '<button class="btn adm-btn btn-ghost adm-danger-btn" type="button" id="visDel" disabled title="Tick the records to delete">'+svg("trash")+' Delete</button>' : '')+
       '</div>'+
       '<section class="adm-card adm-flush" id="visBox"></section>';
@@ -2351,7 +2361,7 @@ window.ADMIN = (function () {
     $("vfDev").onchange = function () { vf.device = this.value; visPage = 1; draw(); };
     $("vfSt").onchange = function () { vf.status = this.value; visPage = 1; draw(); };
     $("vfArea").onchange = function () { vf.area = this.value; visPage = 1; draw(); };
-    $("visRefresh").onclick = function () { route(); };
+    $("vfCountry").onchange = function () { vf.country = this.value; visPage = 1; draw(); };
     if ($("visDel")) $("visDel").onclick = async function () {
       var pick = all.filter(function (v) { return sel[v.id] && !v.blocked; });
       if (!pick.length) { toast("Tick the records you want to delete.", true); return; }

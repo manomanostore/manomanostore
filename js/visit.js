@@ -91,6 +91,38 @@ window.VISIT = (function () {
     return "";
   }
 
+  // Device fingerprint: a hash of what stays the SAME on one phone/computer in
+  // every browser and on every network — device type, OS family, screen, CPU
+  // cores, touch points, colour depth, GPU and time zone. No IP, language,
+  // browser name, OS version or model (Chrome hides the real ones: its user
+  // agent always says "Android 10; K"), so Chrome, an in-app browser or a
+  // cleared browser on the same device give the same value and the server keeps
+  // ONE row for it. Never personal data.
+  function fingerprint() {
+    if (fingerprint.v) return fingerprint.v;
+    var d = deviceInfo(), gpu = "";
+    try {
+      var c = document.createElement("canvas"), gl = c.getContext("webgl") || c.getContext("experimental-webgl");
+      var ext = gl && gl.getExtension("WEBGL_debug_renderer_info");
+      if (ext) gpu = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || "");
+      else if (gl) gpu = String(gl.getParameter(gl.RENDERER) || "");
+    } catch (e) {}
+    // Physical screen pixels (browser zoom changes the CSS size and pixel ratio,
+    // not this), the same in portrait and landscape.
+    var r = window.devicePixelRatio || 1, px = function (n) { return Math.round(n * r / 10) * 10; };
+    var w = px(screen.width), h = px(screen.height);
+    var parts = [d.device, d.os.split(" ")[0], Math.min(w, h) + "x" + Math.max(w, h),
+      screen.colorDepth, navigator.hardwareConcurrency || 0, navigator.maxTouchPoints || 0, gpu.toLowerCase().replace(/\s+/g, " ").trim(),
+      (Intl.DateTimeFormat().resolvedOptions().timeZone || "")];
+    // cyrb53 — a fast 53-bit string hash (works without a secure context).
+    var str = parts.join("|"), h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+    for (var i = 0; i < str.length; i++) { var ch = str.charCodeAt(i); h1 = Math.imul(h1 ^ ch, 2654435761); h2 = Math.imul(h2 ^ ch, 1597334677); }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    var out = "fp" + (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+    return (fingerprint.v = out);
+  }
+
   function visitorId() {
     var vid = get("localStorage", "mm_vid");
     if (!vid) { vid = Date.now().toString(36) + Math.random().toString(36).slice(2, 10); set("localStorage", "mm_vid", vid); }
@@ -121,7 +153,8 @@ window.VISIT = (function () {
       if (!isBlocked() && Date.now() - last < 5 * 60e3) return;
       var fp = json("sessionStorage", "mm_vfp") || {};
       var di = deviceInfo();
-      post({ action: "logVisit", check: true, visit: { visitorId: vid, ip: fp.ip || "", userAgent: navigator.userAgent, screen: screenText(), device: di.device, os: di.os } });
+      post({ action: "logVisit", check: true, visit: { visitorId: vid, ip: fp.ip || "", userAgent: navigator.userAgent, screen: screenText(), device: di.device, os: di.os,
+        fingerprint: fp.fp || fingerprint(), country: fp.country || "" } });
       return;
     }
     set("sessionStorage", key, "1");
@@ -132,7 +165,8 @@ window.VISIT = (function () {
       referrer: ref && ref !== location.host ? ref : "", userAgent: navigator.userAgent,
       timezone: (Intl.DateTimeFormat().resolvedOptions().timeZone || "") };
     var send = function () {
-      set("sessionStorage", "mm_vfp", JSON.stringify({ ip: visit.ip || "", screen: visit.screen }));
+      visit.fingerprint = fingerprint();
+      set("sessionStorage", "mm_vfp", JSON.stringify({ ip: visit.ip || "", screen: visit.screen, fp: visit.fingerprint, country: visit.country || "" }));
       post({ action: "logVisit", visit: visit });
     };
     // Model + OS version from Client Hints where the browser offers them (Chrome on Android hides the model in the UA).
@@ -161,7 +195,8 @@ window.VISIT = (function () {
   function self() {
     var fp = json("sessionStorage", "mm_vfp") || {};
     var d = deviceInfo();
-    return { vid: get("localStorage", "mm_vid") || "", ip: fp.ip || "", ua: navigator.userAgent, screen: screenText(), device: d.device, os: d.os };
+    return { vid: get("localStorage", "mm_vid") || "", ip: fp.ip || "", ua: navigator.userAgent, screen: screenText(), device: d.device, os: d.os,
+             fp: fp.fp || "", country: fp.country || "" };
   }
   return { area: AREA, self: self, track: track };
 })();
