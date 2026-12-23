@@ -1404,7 +1404,8 @@ window.ADMIN = (function () {
             '<td><div class="adm-cell-main">'+esc(v.name || '—')+'</div>'+(v.email ? '<div class="adm-cell-sub"><a class="adm-link" href="mailto:'+esc(v.email)+'">'+esc(v.email)+'</a></div>' : '')+(v.phone?'<div class="adm-cell-sub">'+esc(v.phone)+'</div>':'')+'</td>'+
             '<td>'+pkgCell(v)+'</td>'+
             '<td>'+(v.productCount != null ? v.productCount : (count[String(v.id)] || 0))+'</td>'+
-            '<td>'+(v.frozen ? pill("frozen", "blocked") : pill(canLogin ? "active" : "pending"))+'</td>'+
+            '<td>'+(v.frozen ? pill("frozen", "blocked") : pill(canLogin ? "active" : "pending"))+
+              '<div class="adm-cell-sub" title="Last sign-in (IST)">'+(v.last_login && fmtDateTimeInline(v.last_login) ? 'Last: '+esc(fmtDateTimeInline(v.last_login)) : 'Never signed in')+'</div></td>'+
             '<td>'+pill(shopOk ? "verified" : "unverified")+'</td>'+
             '<td class="r"><div class="adm-actions">'+
               // Staff only VIEW seller details (read-only); manager/superadmin edit.
@@ -1467,6 +1468,7 @@ window.ADMIN = (function () {
         row("Email", v.email ? '<a class="adm-link" href="mailto:'+esc(v.email)+'">'+esc(v.email)+'</a>' : "—", true)+
         row("Phone", v.phone)+
         row("Login access", (v.frozen ? pill("frozen", "blocked") : pill(v.status === "active" ? "active" : "pending")), true)+
+        row("Last login", fmtDateTimeInline(v.last_login) || "Never")+
         row("Shop status", pill(v.shopStatus === "verified" ? "verified" : "unverified"), true)+
         row("Package", pkgCell(v), true)+
         row("Products", String(products == null ? (v.productCount || 0) : products))+

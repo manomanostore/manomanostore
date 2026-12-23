@@ -101,8 +101,8 @@ var ORDER_STATUSES = ["pending", "processing", "shipped", "delivered", "cancelle
 var SHEETS = {
   users:      { name: "Users",      headers: ["id","username","name","passwordHash","role","status","createdAt","updatedAt","lastLoginAt","tokenHash","tokenExpires","staff_code"],
                 textCols: ["username","passwordHash","tokenHash","staff_code"] },
-  sellers:    { name: "Sellers",    headers: ["id","name","email","phone","status","shopName","shop_status","staff_code","certType","certFront","certBack","shopImageURL","invite","rating","passwordHash","createdAt","updatedAt","tokenHash","tokenExpires","passwordHashPhone","frozen","frozenAt","txPasswordHash","package","package_expires"],
-                textCols: ["phone","email","passwordHash","staff_code","tokenHash","passwordHashPhone","txPasswordHash","package_expires"] },
+  sellers:    { name: "Sellers",    headers: ["id","name","email","phone","status","shopName","shop_status","staff_code","certType","certFront","certBack","shopImageURL","invite","rating","passwordHash","createdAt","updatedAt","tokenHash","tokenExpires","passwordHashPhone","frozen","frozenAt","txPasswordHash","package","package_expires","last_login"],
+                textCols: ["phone","email","passwordHash","staff_code","tokenHash","passwordHashPhone","txPasswordHash","package_expires","last_login"] },
   orders:     { name: "Orders",     headers: ["id","userId","identifier","itemsJson","total","status","createdAt",
                                               "seller_id","customer_name","customer_phone","address","note","created_by","updatedAt","paid_amount","paidAt"],
                 textCols: ["identifier","customer_phone"] },
@@ -613,10 +613,23 @@ function sellerLogin(b) {
     return { ok: false, error: "Your shop is pending review. You can sign in once a staff member approves it." };
   var token = Utilities.getUuid() + Utilities.getUuid();
   var expires = createSession("seller", v.id, token);   // one more device; other sign-ins stay valid
+  stampSellerLogin(v.id);
   // Signed in by email but mobile sign-in isn't linked yet → the browser (which
   // has the password right now) sends the mobile-salted hash via sellerLinkPhone.
   var linkPhone = !!(byEmail && loginId(v.phone).length >= 6 && !v.passwordHashPhone);
   return { ok: true, token: token, expires: expires, seller: publicSeller(v, token), linkPhone: linkPhone };
+}
+
+// Record when a seller last signed in (Indian Standard Time, e.g.
+// "2026-12-23T08:12:45+05:30") in the Sellers sheet's last_login column.
+// Written straight to the cell so updatedAt (last profile change) is untouched.
+// A failure here never blocks the sign-in.
+function stampSellerLogin(id) {
+  try {
+    ensureColumns("sellers", ["last_login"]);
+    var sh = sheet("sellers"), r = findRowById(sh, id), c = sheetHeaders("sellers").indexOf("last_login") + 1;
+    if (r && c) { sh.getRange(r, c).setNumberFormat("@").setValue(istNow()); dropRowsCache(); }
+  } catch (e) {}
 }
 
 // Store the mobile-salted password hash (enables sign-in with the mobile). The
